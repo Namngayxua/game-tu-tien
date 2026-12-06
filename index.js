@@ -121,6 +121,7 @@ function serializePlayer(p) {
     max_hp: p.max_hp,
     hp_regen: applyAntiHealReduction(p, calcHpRegen(p), now),
     antiHealUntil,
+    pk_mode: Boolean(p.pkMode),
     atk: p.atk,
     def: p.def,
     crit_rate: equipBonuses.crit_rate,
@@ -1277,6 +1278,31 @@ io.on('connection', async (socket) => {
     } catch (err) {
       console.error(`[MAP] Lỗi xử lý change_map cho #${userId}:`, err);
       return replyEvent(socket, 'change_map_result', ack, { ok: false, error: 'Lỗi chuyển bản đồ' });
+    }
+  });
+
+  // Bật/Tắt chế độ PK (Đồ Sát) tại bản đồ Boss Thế Giới
+  socket.on('toggle_pk', (payload, ack) => {
+    try {
+      const cb = typeof payload === 'function' ? payload : ack;
+      if (!checkRate('toggle_pk', cb, 'pk_mode_updated')) return;
+      const player = activePlayers.get(userId);
+      if (!player || player.socketId !== socket.id) return;
+
+      const enabled =
+        typeof payload === 'boolean'
+          ? payload
+          : payload && typeof payload === 'object' && payload.enabled !== undefined
+            ? Boolean(payload.enabled)
+            : undefined;
+      const res = mapEngine.setPkMode(player, enabled);
+      return replyEvent(socket, 'pk_mode_updated', cb, res);
+    } catch (err) {
+      console.error(`[PK] Lỗi bật/tắt chế độ PK cho #${userId}:`, err);
+      return replyEvent(socket, 'pk_mode_updated', typeof payload === 'function' ? payload : ack, {
+        ok: false,
+        error: 'Lỗi chuyển trạng thái PK',
+      });
     }
   });
 

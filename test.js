@@ -277,10 +277,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.18.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.19.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.18.0');
+    assert.strictEqual(health.version, '1.19.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -357,10 +357,11 @@ async function runTests() {
     assert.ok(nearUpdatesForA.length >= 2);
     assert.strictEqual(farUpdatesForA.length, 0);
     const latestTuple = nearUpdatesForA[nearUpdatesForA.length - 1];
-    assert.strictEqual(latestTuple.length, 11, 'Gói tin rút gọn người chơi phải mở rộng thành 11 phần tử');
+    assert.strictEqual(latestTuple.length, 12, 'Gói tin rút gọn người chơi phải mở rộng thành 12 phần tử');
     assert.strictEqual(latestTuple[8], null, 'equipped_robe mặc định phải là null');
     assert.strictEqual(latestTuple[9], null, 'equipped_sword mặc định phải là null');
     assert.strictEqual(latestTuple[10], null, 'equipped_pet mặc định phải là null');
+    assert.strictEqual(latestTuple[11], 0, 'pkMode mặc định phải là 0');
     assert.ok(latestTuple[3] > MAP_CENTER && latestTuple[3] < MAP_CENTER + PLAYER_SPEED * 0.8);
 
     // 5. Kiểm tra CẤM PK ở Thanh Vân Môn
@@ -765,6 +766,79 @@ async function runTests() {
     assert.strictEqual(dragonStrikeEvt.radius, 350);
     assert.strictEqual(dragonStrikeEvt.hits.length, 1);
 
+    // 10b. Kiểm tra Bật/Tắt PK tại Boss Thế Giới: đồ sát xóa sạch BXH & tước toàn bộ thưởng lượt Boss hiện tại
+    await new Promise((r) => socketNear.emit('change_map', { map_id: 'tang_boss_the_gioi' }, r));
+    await sleep(120);
+    const nearHitBoss = await new Promise((r) =>
+      socketNear.emit('cast_skill', { skillId: 1, targetType: 'monster', targetId: 'boss_world_1' }, r)
+    );
+    assert.strictEqual(nearHitBoss.ok, true, 'NearPlayer phải đánh trúng Boss Thế Giới để lên BXH');
+    // Lùi nhẹ ra khỏi tầm đánh 280px của Boss Thế Giới nhưng vẫn trong tầm Skill 1 (360px) của ThienTon
+    await new Promise((r) => socketNear.emit('move_to', { x: 2000, y: 2470 }, r));
+    await sleep(250);
+
+    // Khi cả 2 đều TẮT PK, không được tấn công người chơi khác trên map Boss Thế Giới
+    const blockedBossPk = await new Promise((r) =>
+      socketBoss.emit('cast_skill', { skillId: 1, targetType: 'player', targetId: regNear.player.id }, r)
+    );
+    assert.strictEqual(blockedBossPk.ok, false, 'Khi chưa bật PK không được tấn công người chơi ở Boss Thế Giới');
+
+    // ThienTon bật PK (Đồ Sát) -> kiểm tra đồng bộ pkMode=1 và đồ sát NearPlayer
+    const pkOnRes = await new Promise((r) => socketBoss.emit('toggle_pk', { enabled: true }, r));
+    assert.strictEqual(pkOnRes.ok, true);
+    assert.strictEqual(pkOnRes.pk_mode, true);
+
+    const nearDiedBossPromise = new Promise((r) => socketNear.once('player_died', r));
+    const nearRespawnBossPromise = new Promise((r) => socketNear.once('player_respawned', r));
+    const bossPkAlertPromise = new Promise((r) => socketA.once('boss_pk_alert', r));
+    const bossPkChatPromise = new Promise((resolve) => {
+      function onPkChat(msg) {
+        if (msg.isBossPkKill && String(msg.message || '').includes('NearPlayer')) {
+          socketA.off('world_chat', onPkChat);
+          resolve(msg);
+        }
+      }
+      socketA.on('world_chat', onPkChat);
+    });
+    const wbAfterPkPromise = new Promise((resolve) => {
+      function onWb(pkt) {
+        if (pkt?.topDamagers && !pkt.topDamagers.some((e) => e.id === regNear.player.id)) {
+          socketA.off('world_boss_update', onWb);
+          resolve(pkt);
+        }
+      }
+      socketA.on('world_boss_update', onWb);
+    });
+
+    await sleep(220);
+    const killNearBossRes = await new Promise((r) =>
+      socketBoss.emit('cast_skill', { skillId: 1, targetType: 'player', targetId: regNear.player.id }, r)
+    );
+    assert.strictEqual(killNearBossRes.ok, true, `Đồ sát trên Boss TG thất bại: ${killNearBossRes.error}`);
+    assert.strictEqual(killNearBossRes.hits[0]?.killed, true);
+
+    const [nearDiedBossEvt, bossPkAlertEvt, bossPkChatEvt, wbAfterPk] = await Promise.all([
+      nearDiedBossPromise,
+      bossPkAlertPromise,
+      bossPkChatPromise,
+      wbAfterPkPromise,
+    ]);
+    const expectedPkMsg =
+      '⚔️ ThienTon đã đồ sát NearPlayer tại Boss Thế Giới! NearPlayer bị xóa khỏi BXH và mất toàn bộ phần thưởng!';
+    assert.strictEqual(nearDiedBossEvt.disqualifiedFromBoss, true);
+    assert.strictEqual(bossPkAlertEvt.message, expectedPkMsg);
+    assert.strictEqual(bossPkChatEvt.message, expectedPkMsg);
+    assert.ok(
+      !wbAfterPk.topDamagers.some((e) => e.id === regNear.player.id),
+      'Nạn nhân bị đồ sát phải bị xóa ngay khỏi BXH Boss Thế Giới'
+    );
+
+    // Tắt PK lại trước khi dứt điểm Boss; NearPlayer (bị tước thưởng) không được có mặt trong killedRewardsEvt
+    await sleep(320);
+    const pkOffRes = await new Promise((r) => socketBoss.emit('toggle_pk', { enabled: false }, r));
+    assert.strictEqual(pkOffRes.ok, true);
+    assert.strictEqual(pkOffRes.pk_mode, false);
+
     // ThienTon (ATK=2.5M) dứt điểm Boss Thế Giới -> kiểm tra Last-Hit rơi Thần Phẩm, Banner/Chat đỏ rực toàn server & người khác không nhận Thần Phẩm
     const rewardAPromise = new Promise((r) => socketA.once('world_boss_reward', r));
     const rewardBossPromise = new Promise((r) => socketBoss.once('world_boss_reward', r));
@@ -825,7 +899,11 @@ async function runTests() {
       true,
       `Phải mặc được ngay Thần Phẩm rớt từ Boss (${rewardBoss.equipReward.equipId}): ${wearBossDrop.error}`
     );
-    assert.strictEqual(killedRewardsEvt.rewards.length, 3, 'boss_killed_rewards phải ghi nhận đủ cả 3 người tham chiến');
+    assert.strictEqual(killedRewardsEvt.rewards.length, 3, 'boss_killed_rewards phải ghi nhận đủ cả 3 người tham chiến hợp lệ (loại NearPlayer bị đồ sát)');
+    assert.ok(
+      !killedRewardsEvt.rewards.some((r) => r.id === regNear.player.id),
+      'Người bị đồ sát tại Boss Thế Giới tuyệt đối không được nhận thưởng'
+    );
     assert.ok((rewardA.inventory.tien_nguyen_dan || 0) >= 1, 'Người tham chiến phải nhận Tiên Nguyên Đan');
     assert.ok((rewardBoss.inventory.truc_co_dan || 0) >= 1, 'Người tham chiến phải nhận Trúc Cơ Đan');
 
@@ -839,6 +917,9 @@ async function runTests() {
       100 + calcBossRewardLinhThach(3),
       'Người chơi đã thoát game sau khi đánh Boss vẫn phải được cộng thưởng Linh Thạch vào SQLite'
     );
+
+    // Đảm bảo NearPlayer đã hồi sinh về Thanh Vân Môn trước các bài test kế tiếp
+    await nearRespawnBossPromise;
 
     // Phục dụng thử Tiên Nguyên Đan (+5000 Tu Vi)
     const useTnd = await new Promise((r) =>
@@ -1008,10 +1089,11 @@ async function runTests() {
     assert.strictEqual(wearSwordRes.player.crit_damage, EQUIPMENTS.sword_4.crit_damage);
 
     const aoiEquipTuple = await aoiEquipSyncPromise;
-    assert.strictEqual(aoiEquipTuple.length, 11);
+    assert.strictEqual(aoiEquipTuple.length, 12);
     assert.strictEqual(aoiEquipTuple[8], 'robe_3');
     assert.strictEqual(aoiEquipTuple[9], 'sword_4');
     assert.strictEqual(aoiEquipTuple[10], null);
+    assert.strictEqual(aoiEquipTuple[11], 0);
 
     // Chặn mua Thần Phẩm độc quyền trong Tiên Bảo Các (403)
     const buyDivineBlocked = await fetch(`${BASE_URL}/api/shop/buy`, {
@@ -1450,6 +1532,33 @@ async function runTests() {
     sDivineDef.disconnect();
     sDivineFar.disconnect();
     await sleep(200);
+
+    // 11e. Kiểm tra sự kiện four_beasts_update trả đủ 4 Tứ Linh Boss khi vào Huyết Sát Bí Cảnh
+    const fourBeastsPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout chờ four_beasts_update')), 4000);
+      socketFar.once('four_beasts_update', (pkt) => {
+        clearTimeout(timer);
+        resolve(pkt);
+      });
+    });
+    const enterHsForList = await new Promise((r) =>
+      socketFar.emit('change_map', { map_id: 'huyet_sat_bi_canh' }, r)
+    );
+    assert.strictEqual(enterHsForList.ok, true);
+    const fourBeastsPkt = await fourBeastsPromise;
+    assert.strictEqual(fourBeastsPkt.bosses.length, 4, 'Phải trả đủ 4 Tứ Linh Boss cho bảng chọn ở Huyết Sát Bí Cảnh');
+    assert.deepStrictEqual(
+      fourBeastsPkt.bosses.map((b) => [b.id, b.tag]),
+      [
+        ['boss_quy', 'DEF x4'],
+        ['boss_ly', 'ATK x4'],
+        ['boss_phuong', 'HP x4'],
+        ['boss_long', 'ALL x3'],
+      ]
+    );
+    // Kiểm tra không cho bật PK ở bản đồ ngoài Boss Thế Giới
+    const invalidPkRes = await new Promise((r) => socketFar.emit('toggle_pk', { enabled: true }, r));
+    assert.strictEqual(invalidPkRes.ok, false);
 
     // 12. Kiểm tra Socket rate-limit (chống spam world_chat liên tiếp trong < 1s)
     const chat1 = await new Promise((r) => socketFar.emit('world_chat', { message: 'Tin 1' }, r));

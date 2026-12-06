@@ -616,7 +616,7 @@ function getCellCoordsForMap(mapInstance, x, y) {
 // Bảng láng giềng 3x3 mặc định cho bản đồ 8000x8000
 const NEIGHBOR_CELLS = buildNeighborTable(GRID_COLS, GRID_ROWS);
 
-// Nén thực thể người chơi 11 phần tử: [id, username, canh_gioi, x, y, hp, maxHp, isMoving, equipped_robe, equipped_sword, equipped_pet]
+// Nén thực thể người chơi 12 phần tử: [id, username, canh_gioi, x, y, hp, maxHp, isMoving, equipped_robe, equipped_sword, equipped_pet, pkMode]
 function packPlayer(p) {
   return [
     p.id,
@@ -630,6 +630,7 @@ function packPlayer(p) {
     p.equipped_robe || null,
     p.equipped_sword || null,
     p.equipped_pet || null,
+    p.pkMode ? 1 : 0,
   ];
 }
 
@@ -738,6 +739,7 @@ function createMapEngine(io, options = {}) {
       groundItemCells: Array.from({ length: totalCells }, () => new Set()),
       bossId: null,
       bossDamageMap: mapMeta.isBossMap ? new Map() : null,
+      bossDisqualifiedPlayers: mapMeta.isBossMap ? new Set() : null,
       lastTopDamagers: [],
       lastBossBroadcastAt: 0,
     };
@@ -943,6 +945,7 @@ function createMapEngine(io, options = {}) {
         isBoss: true,
         isWorldBoss: true,
         damageMap: inst.bossDamageMap,
+        disqualifiedPlayers: inst.bossDisqualifiedPlayers,
         state: 'patrol',
         aggroTargetId: null,
         nextPatrolAt: now + 3000,
@@ -1117,6 +1120,46 @@ function createMapEngine(io, options = {}) {
     }
   }
 
+  function buildFourBeastsList(mapInstance, now) {
+    if (!mapInstance || mapInstance.meta.id !== 'huyet_sat_bi_canh') return [];
+    const order = ['boss_quy', 'boss_ly', 'boss_phuong', 'boss_long'];
+    const tagByStyle = { quy: 'DEF x4', ly: 'ATK x4', phuong: 'HP x4', long: 'ALL x3' };
+    const list = [];
+    for (const id of order) {
+      const b = mapInstance.monsters.get(id);
+      if (!b) continue;
+      const alive = b.state !== 'dead' && b.hp > 0;
+      list.push({
+        id: b.id,
+        name: b.name.replace(/^\[BOSS\]\s*/, ''),
+        fullName: b.name,
+        bossStyle: b.bossStyle || 'quy',
+        tag: tagByStyle[b.bossStyle] || 'BOSS',
+        x: Math.round(b.x),
+        y: Math.round(b.y),
+        hp: alive ? b.hp : 0,
+        maxHp: b.maxHp,
+        alive,
+        respawnInMs: alive ? 0 : Math.max(0, (b.respawnAt || 0) - now),
+        attackRange: b.attackRange || FOUR_BEASTS_ATTACK_RANGE,
+      });
+    }
+    return list;
+  }
+
+  function broadcastFourBeastsList(mapInstance, now, singleSocketId = null) {
+    if (!mapInstance || mapInstance.meta.id !== 'huyet_sat_bi_canh') return;
+    const bosses = buildFourBeastsList(mapInstance, now);
+    const payload = { mapId: mapInstance.meta.id, bosses, timestamp: now };
+    if (singleSocketId) {
+      io.to(singleSocketId).emit('four_beasts_update', payload);
+      return;
+    }
+    for (const p of mapInstance.players) {
+      if (p.socketId) io.to(p.socketId).emit('four_beasts_update', payload);
+    }
+  }
+
   function broadcastAreaBossStates(mapInstance, now) {
     if (!mapInstance || mapInstance.meta.isBossMap || mapInstance.players.size === 0) return;
     const areaBosses = [];
@@ -1124,6 +1167,10 @@ function createMapEngine(io, options = {}) {
       if (m.isBoss && !m.isWorldBoss) areaBosses.push(m);
     }
     if (areaBosses.length === 0) return;
+
+    if (mapInstance.meta.id === 'huyet_sat_bi_canh') {
+      broadcastFourBeastsList(mapInstance, now);
+    }
 
     const payloadCache = new Map();
     for (const p of mapInstance.players) {
@@ -1174,6 +1221,8 @@ function createMapEngine(io, options = {}) {
   function recordBossDamage(mapInstance, boss, player, dealtDamage) {
     const dmgMap = boss?.damageMap || mapInstance.bossDamageMap;
     if (!dmgMap || !player || dealtDamage <= 0) return;
+    // Người chơi đã bị đồ sát tại Boss Thế Giới trong lượt này bị tước quyền ghi BXH và nhận thưởng
+    if (boss?.isWorldBoss && mapInstance.bossDisqualifiedPlayers?.has(player.id)) return;
     let entry = dmgMap.get(player.id);
     if (!entry) {
       entry = { id: player.id, username: player.username, damage: 0, player };
@@ -1218,7 +1267,35 @@ function createMapEngine(io, options = {}) {
 
     if (mapInstance.meta.isBossMap) {
       broadcastWorldBossState(mapInstance, Date.now(), player.socketId);
+    } else if (mapInstance.meta.id === 'huyet_sat_bi_canh') {
+      broadcastFourBeastsList(mapInstance, Date.now(), player.socketId);
     }
+  }
+
+  function canPvpHit(mapInstance, attacker, victim) {
+    if (!mapInstance || !attacker || !victim || attacker.id === victim.id) return false;
+    if (mapInstance.meta.allowPk) return true;
+    if (mapInstance.meta.isBossMap) {
+      return Boolean(attacker.pkMode || victim.pkMode);
+    }
+    return false;
+  }
+
+  function setPkMode(player, enabled) {
+    if (!player) return { ok: false, error: 'Người chơi không hợp lệ' };
+    const mapInstance = instances.get(player.map_id);
+    if (!mapInstance || !mapInstance.meta.isBossMap) {
+      return { ok: false, error: 'Chỉ có thể Bật/Tắt chế độ PK Đồ Sát tại bản đồ Boss Thế Giới!' };
+    }
+    if (player.deadUntil && Date.now() < player.deadUntil) {
+      return { ok: false, error: 'Đang trọng thương, không thể đổi trạng thái PK' };
+    }
+    player.pkMode = enabled === undefined ? !player.pkMode : Boolean(enabled);
+    player.aoiDirty = true;
+    if (player.cellIndex != null) {
+      emitToAOIAtCell(mapInstance, player.cellIndex, 'aoi_sync', [packPlayer(player)]);
+    }
+    return { ok: true, pk_mode: player.pkMode };
   }
 
   function addPlayer(player) {
@@ -1313,6 +1390,7 @@ function createMapEngine(io, options = {}) {
     player.map_id = nextMeta.id;
     player.pos_x = nextMeta.spawnX;
     player.pos_y = nextMeta.spawnY;
+    player.pkMode = false;
     player.last_online = Date.now();
     player.dirty = true;
 
@@ -1322,6 +1400,7 @@ function createMapEngine(io, options = {}) {
       ok: true,
       map: nextMeta,
       map_id: nextMeta.id,
+      pk_mode: false,
       pos_x: player.pos_x,
       pos_y: player.pos_y,
     };
@@ -1409,6 +1488,7 @@ function createMapEngine(io, options = {}) {
     }
 
     let killed = false;
+    let disqualifiedFromBoss = false;
     if (victim.hp <= 0 && (!victim.deadUntil || now >= victim.deadUntil)) {
       killed = true;
       victim.hp = 0;
@@ -1418,16 +1498,57 @@ function createMapEngine(io, options = {}) {
       victim.speedBuffUntil = 0;
       victim.atkBuffUntil = 0;
       victim.antiHealUntil = 0;
+      victim.pkMode = false;
       victim.deadUntil = now + PLAYER_RESPAWN_MS;
+
+      // Đồ sát người chơi trên bản đồ Boss Thế Giới: xóa sạch BXH & tước toàn bộ thưởng lượt Boss hiện tại
+      if (attackerPlayer && attackerPlayer.id !== victim.id) {
+        const deathMap = instances.get(victim.map_id);
+        if (deathMap && deathMap.meta.isBossMap) {
+          disqualifiedFromBoss = true;
+          const wb = deathMap.bossId ? deathMap.monsters.get(deathMap.bossId) : null;
+          if (deathMap.bossDamageMap) deathMap.bossDamageMap.delete(victim.id);
+          if (wb && wb.damageMap) wb.damageMap.delete(victim.id);
+          if (deathMap.bossDisqualifiedPlayers) deathMap.bossDisqualifiedPlayers.add(victim.id);
+          broadcastWorldBossState(deathMap, now);
+
+          const pkMsg = `⚔️ ${attackerPlayer.username} đã đồ sát ${victim.username} tại Boss Thế Giới! ${victim.username} bị xóa khỏi BXH và mất toàn bộ phần thưởng!`;
+          io.emit('world_chat', {
+            userId: 0,
+            username: 'Thiên Đạo Thông Báo',
+            canh_gioi: 81,
+            realmName: 'ĐỒ SÁT BOSS TG',
+            sender: '[ĐỒ SÁT BOSS TG] Thiên Đạo Thông Báo',
+            message: pkMsg,
+            isSystem: true,
+            isDivineAnnouncement: true,
+            isBossPkKill: true,
+            timestamp: now,
+          });
+          for (const p of deathMap.players) {
+            if (p.socketId) {
+              io.to(p.socketId).emit('boss_pk_alert', {
+                message: pkMsg,
+                killerId: attackerPlayer.id,
+                killerName: attackerPlayer.username,
+                victimId: victim.id,
+                victimName: victim.username,
+                timestamp: now,
+              });
+            }
+          }
+        }
+      }
 
       io.to(victim.socketId).emit('player_died', {
         killerName,
         respawnInMs: PLAYER_RESPAWN_MS,
         respawnMapId: DEFAULT_MAP_ID,
+        disqualifiedFromBoss,
       });
     }
 
-    return { damage: remaining, absorbed, killed };
+    return { damage: remaining, absorbed, killed, disqualifiedFromBoss };
   }
 
   // Sinh 1-2 vật phẩm cường hóa / linh thạch rơi trên mặt đất quanh xác quái (biến mất sau 45s)
@@ -1484,8 +1605,9 @@ function createMapEngine(io, options = {}) {
     boss.respawnAt = now + respawnMs;
     boss.aoiDirty = true;
 
+    const disqualifiedSet = boss.isWorldBoss ? mapInstance.bossDisqualifiedPlayers : null;
     const allContributors = dmgMap
-      ? [...dmgMap.values()].filter((e) => e.damage >= 1)
+      ? [...dmgMap.values()].filter((e) => e.damage >= 1 && (!disqualifiedSet || !disqualifiedSet.has(e.id)))
       : [];
     allContributors.sort((a, b) => b.damage - a.damage || a.id - b.id);
     const totalDamage = allContributors.reduce((sum, e) => sum + e.damage, 0);
@@ -1502,11 +1624,12 @@ function createMapEngine(io, options = {}) {
       mapInstance.lastTopDamagers = topDamagers;
     }
 
-    // Boss Thế Giới: Đòn Kết Liễu (Last-Hit) chắc chắn nhận 1 trong 3 Thần Phẩm (33.3% mỗi món); người khác chỉ nhận thưởng thường.
+    // Boss Thế Giới: Đòn Kết Liễu (Last-Hit) chắc chắn nhận 1 trong 3 Thần Phẩm (33.3% mỗi món) trừ người bị tước thưởng PK; người khác nhận thưởng thường.
     // Boss Đại Yêu khu vực: giữ cơ chế thưởng Top 1 theo pool thường.
     const killerId = killer?.id || null;
     const killerName = killer?.username || 'Ẩn Danh';
-    const rolledDivineEquip = boss.isWorldBoss && killerId ? rollDivineBossEquipment() : null;
+    const killerEligible = Boolean(killerId && (!disqualifiedSet || !disqualifiedSet.has(killerId)));
+    const rolledDivineEquip = boss.isWorldBoss && killerEligible ? rollDivineBossEquipment() : null;
     const rolledTop1Equip =
       !boss.isWorldBoss && rewardedList.length > 0
         ? rollBossEquipment(boss.equipPool || BOSS_TOP1_EQUIP_WEIGHTS)
@@ -1786,6 +1909,11 @@ function createMapEngine(io, options = {}) {
       }
     }
 
+    // Cập nhật ngay trạng thái hồi sinh 4 Tứ Linh Boss cho người chơi trong Huyết Sát Bí Cảnh
+    if (!boss.isWorldBoss && mapInstance.meta.id === 'huyet_sat_bi_canh') {
+      broadcastFourBeastsList(mapInstance, now);
+    }
+
     // Gửi thông báo toàn Server: Boss Thế Giới vinh danh đòn Kết Liễu nhận Thần Phẩm (World Chat đỏ rực + Banner toàn server)
     if (boss.isWorldBoss && top1EquipOutcome) {
       const divineMessage = `⚡ CHÚC MỪNG ${top1EquipOutcome.username} đã tung đòn KẾT LIỄU Boss Thế Giới, nhận được Thần Vật độc quyền: ${top1EquipOutcome.equipName}! ⚡`;
@@ -1947,9 +2075,9 @@ function createMapEngine(io, options = {}) {
       };
     }
 
-    // Kỹ năng 1 & 2: Kiểm tra mục tiêu & luật PK
-    if (payload.targetType === 'player' && !mapInstance.meta.allowPk) {
-      return { ok: false, error: 'Khu vực này cấm PK! Chỉ có thể giao chiến tại Huyết Sát Bí Cảnh.' };
+    // Kỹ năng 1 & 2: Kiểm tra mục tiêu & luật PK (Huyết Sát tự do PK; Boss Thế Giới PK khi 1 trong 2 bật pkMode)
+    if (payload.targetType === 'player' && !mapInstance.meta.allowPk && !mapInstance.meta.isBossMap) {
+      return { ok: false, error: 'Khu vực này cấm PK! Chỉ có thể giao chiến tại Huyết Sát Bí Cảnh hoặc bật PK ở Boss Thế Giới.' };
     }
 
     let aimX = Number.isFinite(Number(payload.targetX)) ? Number(payload.targetX) : player.pos_x;
@@ -1967,13 +2095,22 @@ function createMapEngine(io, options = {}) {
         aimX = m.x;
         aimY = m.y;
       }
-    } else if (payload.targetType === 'player' && payload.targetId && mapInstance.meta.allowPk) {
+    } else if (
+      payload.targetType === 'player' &&
+      payload.targetId &&
+      (mapInstance.meta.allowPk || mapInstance.meta.isBossMap)
+    ) {
       const targetPlayer = findPlayerByIdOnMap(mapInstance, Number(payload.targetId));
-      if (
-        targetPlayer &&
-        targetPlayer.id !== player.id &&
-        (!targetPlayer.deadUntil || now >= targetPlayer.deadUntil)
-      ) {
+      if (targetPlayer && targetPlayer.id !== player.id) {
+        if (!canPvpHit(mapInstance, player, targetPlayer)) {
+          return {
+            ok: false,
+            error: 'Hãy bật chế độ PK (Đồ Sát) để tấn công người chơi tại Boss Thế Giới!',
+          };
+        }
+        if (targetPlayer.deadUntil && now < targetPlayer.deadUntil) {
+          return { ok: false, error: 'Mục tiêu đang trọng thương, chờ hồi sinh' };
+        }
         const dist = Math.hypot(targetPlayer.pos_x - player.pos_x, targetPlayer.pos_y - player.pos_y);
         if (dist > skill.range) {
           return { ok: false, error: 'Mục tiêu vượt quá tầm thi triển' };
@@ -1994,9 +2131,10 @@ function createMapEngine(io, options = {}) {
           singleTarget = { type: 'monster', entity: m };
         }
       });
-      if (!singleTarget && mapInstance.meta.allowPk) {
+      if (!singleTarget && (mapInstance.meta.allowPk || mapInstance.meta.isBossMap)) {
         forEachPlayerInAOI(mapInstance, player.cellIndex, (other) => {
           if (other.id === player.id || (other.deadUntil && now < other.deadUntil)) return;
+          if (!canPvpHit(mapInstance, player, other)) return;
           const d = Math.hypot(other.pos_x - player.pos_x, other.pos_y - player.pos_y);
           if (d <= bestDist) {
             bestDist = d;
@@ -2111,9 +2249,10 @@ function createMapEngine(io, options = {}) {
         });
       });
 
-      if (mapInstance.meta.allowPk) {
+      if (mapInstance.meta.allowPk || mapInstance.meta.isBossMap) {
         forEachPlayerInAOI(mapInstance, aimCell, (other) => {
           if (other.id === player.id || (other.deadUntil && now < other.deadUntil)) return;
+          if (!canPvpHit(mapInstance, player, other)) return;
           if (Math.hypot(other.pos_x - aimX, other.pos_y - aimY) > skill.aoeRadius) return;
           const raw = calcDamage(effectiveAtk, other.def, skill.atkMult);
           const res = applyDamageToPlayer(other, raw, player.username, now, player);
@@ -2264,6 +2403,26 @@ function createMapEngine(io, options = {}) {
       });
     });
 
+    if (mapInstance.meta.allowPk || mapInstance.meta.isBossMap) {
+      forEachPlayerInAOI(mapInstance, aimCell, (other) => {
+        if (other.id === player.id || other.hp <= 0 || (other.deadUntil && now < other.deadUntil)) return;
+        if (!canPvpHit(mapInstance, player, other)) return;
+        if (Math.hypot(other.pos_x - aimX, other.pos_y - aimY) > POW_RADIUS) return;
+        const dmg = calcPowDamage(effectiveAtk, other.def);
+        const res = applyDamageToPlayer(other, dmg, player.username, now, player);
+        hits.push({
+          targetType: 'player',
+          targetId: other.id,
+          x: Math.round(other.pos_x),
+          y: Math.round(other.pos_y),
+          damage: res.damage,
+          absorbed: res.absorbed,
+          armorPiercing: true,
+          killed: res.killed,
+        });
+      });
+    }
+
     const strikePacket = {
       attackerId: player.id,
       attackerName: player.username,
@@ -2390,6 +2549,7 @@ function createMapEngine(io, options = {}) {
             if (m.isWorldBoss) {
               mapInstance.lastTopDamagers = [];
               if (mapInstance.bossDamageMap) mapInstance.bossDamageMap.clear();
+              if (mapInstance.bossDisqualifiedPlayers) mapInstance.bossDisqualifiedPlayers.clear();
             }
           }
           const { index: homeCell } = getCellCoordsForMap(mapInstance, m.x, m.y);
@@ -2398,6 +2558,9 @@ function createMapEngine(io, options = {}) {
           }
           m.aoiDirty = true;
           if (m.isWorldBoss) broadcastWorldBossState(mapInstance, now);
+          else if (m.isBoss && mapInstance.meta.id === 'huyet_sat_bi_canh') {
+            broadcastFourBeastsList(mapInstance, now);
+          }
         }
       } else if (m.isBoss) {
         // AI Boss (Boss Thế Giới & 4 Boss Đại Yêu Hóa Thần+):
@@ -2916,11 +3079,12 @@ function createMapEngine(io, options = {}) {
                 });
               });
 
-              if (mapInstance.meta.allowPk) {
+              if (mapInstance.meta.allowPk || mapInstance.meta.isBossMap) {
                 forEachPlayerInAOI(mapInstance, player.cellIndex, (other) => {
                   if (other.id === player.id || other.hp <= 0 || (other.deadUntil && now < other.deadUntil)) {
                     return;
                   }
+                  if (!canPvpHit(mapInstance, player, other)) return;
                   if (Math.hypot(other.pos_x - player.pos_x, other.pos_y - player.pos_y) > SWORD_AURA_RADIUS) {
                     return;
                   }
@@ -3073,6 +3237,7 @@ function createMapEngine(io, options = {}) {
         if (!p || p.cellIndex == null) continue;
         p.deadUntil = 0;
         p.antiHealUntil = 0;
+        p.pkMode = false;
         p.hp = p.max_hp;
         changeMap(p, DEFAULT_MAP_ID, true);
         if (p.socketId) {
@@ -3081,6 +3246,7 @@ function createMapEngine(io, options = {}) {
             hp: p.hp,
             max_hp: p.max_hp,
             antiHealUntil: 0,
+            pk_mode: false,
             pos_x: p.pos_x,
             pos_y: p.pos_y,
           });
@@ -3131,6 +3297,7 @@ function createMapEngine(io, options = {}) {
     sendSnapshot,
     setMoveTarget,
     changeMap,
+    setPkMode,
     startGatherHerb,
     pickupGroundItem,
     castSkill,
