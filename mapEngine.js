@@ -29,6 +29,11 @@ const SPEED_SCROLL_DURATION_MS = 10_000;
 const ATK_PILL_BONUS = 0.3; // +30% ATK trong 12s
 const ATK_PILL_DURATION_MS = 12_000;
 const HEAL_ORB_RATIO = 0.35; // +35% HP tối đa
+const SWORD_AURA_RADIUS = 180; // Bán kính Aura Kiếm Khí của Thái Sơ Trảm Thần Kiếm (than_kiem_6)
+const SWORD_AURA_TICK_MS = 1000; // Chu kỳ quét sát thương Aura Kiếm Thần (1s)
+const SWORD_AURA_ATK_RATIO = 0.1; // Sát thương Aura = 10% tổng ATK hiện tại
+const ANTI_HEAL_DURATION_MS = 10_000; // Thời gian debuff giảm 50% hồi máu từ Hồng Mông Bất Diệt Bào (dao_bao_6)
+const ANTI_HEAL_MULTIPLIER = 0.5;
 
 const MONSTER_RESPAWN_MS = 15_000;
 const MONSTER_ATTACK_RANGE = 120;
@@ -79,6 +84,16 @@ function calcHpRegen(player) {
   const bonus = getEquipmentBonuses(player?.equipped_robe, player?.equipped_sword, player?.equipped_pet);
   const extraRegen = bonus.hpRegenPct > 0 ? Math.floor(maxHp * bonus.hpRegenPct) : 0;
   return baseRegen + extraRegen;
+}
+
+// Giảm 50% mọi nguồn hồi máu khi đang chịu debuff từ Hồng Mông Bất Diệt Bào (dao_bao_6)
+function applyAntiHealReduction(player, rawHeal, now = Date.now()) {
+  const amt = Math.max(0, Math.floor(Number(rawHeal) || 0));
+  if (amt <= 0) return 0;
+  if (player && (player.antiHealUntil || 0) > now) {
+    return Math.floor(amt * ANTI_HEAL_MULTIPLIER);
+  }
+  return amt;
 }
 
 // Công thức cân bằng Tu Vi & Linh Thạch rơi từ quái thường theo cấp độ mobLevel
@@ -1356,7 +1371,22 @@ function createMapEngine(io, options = {}) {
     };
   }
 
-  function applyDamageToPlayer(victim, rawDamage, killerName, now) {
+  function applyAntiHealReflect(attacker, victim, now) {
+    if (!attacker || !victim || attacker.id === victim.id) return;
+    if (victim.equipped_robe !== 'dao_bao_6') return;
+    if (attacker.deadUntil && now < attacker.deadUntil) return;
+    attacker.antiHealUntil = now + ANTI_HEAL_DURATION_MS;
+    if (attacker.socketId) {
+      io.to(attacker.socketId).emit('anti_heal_debuff', {
+        antiHealUntil: attacker.antiHealUntil,
+        durationMs: ANTI_HEAL_DURATION_MS,
+        sourceId: victim.id,
+        sourceName: victim.username,
+      });
+    }
+  }
+
+  function applyDamageToPlayer(victim, rawDamage, killerName, now, attackerPlayer = null) {
     cancelGathering(victim, 'Bị tấn công làm gián đoạn vận công');
 
     let absorbed = 0;
@@ -1374,6 +1404,10 @@ function createMapEngine(io, options = {}) {
     victim.dirty = true;
     victim.aoiDirty = true;
 
+    if (attackerPlayer && (remaining > 0 || absorbed > 0)) {
+      applyAntiHealReflect(attackerPlayer, victim, now);
+    }
+
     let killed = false;
     if (victim.hp <= 0 && (!victim.deadUntil || now >= victim.deadUntil)) {
       killed = true;
@@ -1383,6 +1417,7 @@ function createMapEngine(io, options = {}) {
       victim.buffUntil = 0;
       victim.speedBuffUntil = 0;
       victim.atkBuffUntil = 0;
+      victim.antiHealUntil = 0;
       victim.deadUntil = now + PLAYER_RESPAWN_MS;
 
       io.to(victim.socketId).emit('player_died', {
@@ -2030,7 +2065,7 @@ function createMapEngine(io, options = {}) {
         const victim = singleTarget.entity;
         const baseRaw = calcDamage(effectiveAtk, victim.def, skill.atkMult);
         const { damage: raw, isCrit } = rollWeaponCrit(player, baseRaw);
-        const res = applyDamageToPlayer(victim, raw, player.username, now);
+        const res = applyDamageToPlayer(victim, raw, player.username, now, player);
         hits.push({
           targetType: 'player',
           targetId: victim.id,
@@ -2081,7 +2116,7 @@ function createMapEngine(io, options = {}) {
           if (other.id === player.id || (other.deadUntil && now < other.deadUntil)) return;
           if (Math.hypot(other.pos_x - aimX, other.pos_y - aimY) > skill.aoeRadius) return;
           const raw = calcDamage(effectiveAtk, other.def, skill.atkMult);
-          const res = applyDamageToPlayer(other, raw, player.username, now);
+          const res = applyDamageToPlayer(other, raw, player.username, now, player);
           hits.push({
             targetType: 'player',
             targetId: other.id,
@@ -2715,11 +2750,12 @@ function createMapEngine(io, options = {}) {
     let durationMs = 0;
 
     if (g.type === 'heal_orb') {
-      const healAmt = Math.round(picker.max_hp * HEAL_ORB_RATIO);
+      const rawHeal = Math.round(picker.max_hp * HEAL_ORB_RATIO);
+      const healAmt = applyAntiHealReduction(picker, rawHeal, now);
       picker.hp = Math.min(picker.max_hp, picker.hp + healAmt);
       picker.aoiDirty = true;
       picker.dirty = true;
-      label = '+35% Sinh Lực';
+      label = (picker.antiHealUntil || 0) > now ? '+17.5% Sinh Lực (-50% Hồi Máu)' : '+35% Sinh Lực';
     } else if (g.type === 'speed_scroll') {
       picker.speedBuffUntil = now + SPEED_SCROLL_DURATION_MS;
       durationMs = SPEED_SCROLL_DURATION_MS;
@@ -2836,6 +2872,82 @@ function createMapEngine(io, options = {}) {
 
             if (player.shieldHp > 0 && now >= player.buffUntil) {
               player.shieldHp = 0;
+            }
+
+            // Aura Kiếm Khí 180px của Thái Sơ Trảm Thần Kiếm (than_kiem_6): mỗi 1s gây 10% tổng ATK
+            if (
+              player.equipped_sword === 'than_kiem_6' &&
+              player.hp > 0 &&
+              player.cellIndex != null &&
+              now - (player.lastSwordAuraAt || 0) >= SWORD_AURA_TICK_MS
+            ) {
+              player.lastSwordAuraAt = now;
+              const totalAtk =
+                now < (player.atkBuffUntil || 0)
+                  ? Math.round(player.atk * (1 + ATK_PILL_BONUS))
+                  : player.atk;
+              const auraDmg = Math.max(1, Math.round(totalAtk * SWORD_AURA_ATK_RATIO));
+              const auraHits = [];
+
+              forEachMonsterInAOI(mapInstance, player.cellIndex, (m) => {
+                if (m.state === 'dead' || m.hp <= 0) return;
+                if (Math.hypot(m.x - player.pos_x, m.y - player.pos_y) > SWORD_AURA_RADIUS) return;
+                const actualDmg = Math.min(m.hp, auraDmg);
+                m.hp = Math.max(0, m.hp - auraDmg);
+                m.aoiDirty = true;
+                if (m.isBoss) recordBossDamage(mapInstance, m, player, actualDmg);
+
+                let killed = false;
+                if (m.hp <= 0) {
+                  killed = true;
+                  handleMonsterKilled(mapInstance, m, player, now);
+                } else {
+                  m.state = 'chase';
+                  m.aggroTargetId = player.id;
+                }
+                auraHits.push({
+                  targetType: 'monster',
+                  targetId: m.id,
+                  x: Math.round(m.x),
+                  y: Math.round(m.y),
+                  damage: auraDmg,
+                  isAura: true,
+                  killed,
+                });
+              });
+
+              if (mapInstance.meta.allowPk) {
+                forEachPlayerInAOI(mapInstance, player.cellIndex, (other) => {
+                  if (other.id === player.id || other.hp <= 0 || (other.deadUntil && now < other.deadUntil)) {
+                    return;
+                  }
+                  if (Math.hypot(other.pos_x - player.pos_x, other.pos_y - player.pos_y) > SWORD_AURA_RADIUS) {
+                    return;
+                  }
+                  const res = applyDamageToPlayer(other, auraDmg, player.username, now, player);
+                  auraHits.push({
+                    targetType: 'player',
+                    targetId: other.id,
+                    x: Math.round(other.pos_x),
+                    y: Math.round(other.pos_y),
+                    damage: res.damage,
+                    absorbed: res.absorbed,
+                    isAura: true,
+                    killed: res.killed,
+                  });
+                });
+              }
+
+              if (auraHits.length > 0) {
+                emitToAOIAtCell(mapInstance, player.cellIndex, 'sword_aura_vfx', {
+                  attackerId: player.id,
+                  x: Math.round(player.pos_x),
+                  y: Math.round(player.pos_y),
+                  radius: SWORD_AURA_RADIUS,
+                  hits: auraHits,
+                  timestamp: now,
+                });
+              }
             }
 
             if (player.gathering && now >= player.gathering.endsAt) {
@@ -2960,6 +3072,7 @@ function createMapEngine(io, options = {}) {
         const p = respawnQueue[i];
         if (!p || p.cellIndex == null) continue;
         p.deadUntil = 0;
+        p.antiHealUntil = 0;
         p.hp = p.max_hp;
         changeMap(p, DEFAULT_MAP_ID, true);
         if (p.socketId) {
@@ -2967,6 +3080,7 @@ function createMapEngine(io, options = {}) {
             map_id: DEFAULT_MAP_ID,
             hp: p.hp,
             max_hp: p.max_hp,
+            antiHealUntil: 0,
             pos_x: p.pos_x,
             pos_y: p.pos_y,
           });
@@ -3068,7 +3182,13 @@ module.exports = {
   POW_RADIUS,
   GATHER_DURATION_MS,
   PLAYER_RESPAWN_MS,
+  SWORD_AURA_RADIUS,
+  SWORD_AURA_TICK_MS,
+  SWORD_AURA_ATK_RATIO,
+  ANTI_HEAL_DURATION_MS,
+  ANTI_HEAL_MULTIPLIER,
   calcHpRegen,
+  applyAntiHealReduction,
   calcMobTuViDrop,
   calcMobLinhThachDrop,
   calcBossRewardLinhThach,

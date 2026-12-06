@@ -32,7 +32,13 @@ const {
   parseOwnedEquips,
   getEquipmentBonuses,
 } = require('./config/equipments');
-const { MAPS, DEFAULT_MAP_ID, calcHpRegen, createMapEngine } = require('./mapEngine');
+const {
+  MAPS,
+  DEFAULT_MAP_ID,
+  calcHpRegen,
+  applyAntiHealReduction,
+  createMapEngine,
+} = require('./mapEngine');
 const { createHttpRateLimiter, createSocketGuard } = require('./rateLimit');
 const {
   restoreLatestBackupFromTelegram,
@@ -91,6 +97,8 @@ function serializePlayer(p) {
   const equippedSword = p.equipped_sword || null;
   const equippedPet = p.equipped_pet || null;
   const equipBonuses = getEquipmentBonuses(equippedRobe, equippedSword, equippedPet);
+  const now = Date.now();
+  const antiHealUntil = (p.antiHealUntil || 0) > now ? p.antiHealUntil : 0;
 
   return {
     id: p.id,
@@ -111,7 +119,8 @@ function serializePlayer(p) {
     cong_phap_upgrade_cost: getCongPhapUpgradeCost(congPhapLv),
     hp: p.hp,
     max_hp: p.max_hp,
-    hp_regen: calcHpRegen(p),
+    hp_regen: applyAntiHealReduction(p, calcHpRegen(p), now),
+    antiHealUntil,
     atk: p.atk,
     def: p.def,
     crit_rate: equipBonuses.crit_rate,
@@ -1129,15 +1138,21 @@ io.on('connection', async (socket) => {
       player.tu_vi += totalTuViGain;
       message = `Phục dụng ${qtyToUse > 1 ? `x${qtyToUse} ` : ''}${item.name}, nhận ngay +${totalTuViGain.toLocaleString('en-US')} Tu Vi!`;
     } else if (item.healRatio) {
-      const healPerPill = Math.max(1, Math.round(player.max_hp * item.healRatio));
+      const now = Date.now();
+      const baseHealPerPill = Math.max(1, Math.round(player.max_hp * item.healRatio));
+      const isAntiHealed = (player.antiHealUntil || 0) > now;
+      const healPerPill = applyAntiHealReduction(player, baseHealPerPill, now);
       const missingHp = Math.max(0, player.max_hp - player.hp);
       if (qtyToUse > 1) {
-        qtyToUse = missingHp > 0 ? Math.min(qtyToUse, Math.max(1, Math.ceil(missingHp / healPerPill))) : 1;
+        qtyToUse =
+          missingHp > 0
+            ? Math.min(qtyToUse, Math.max(1, Math.ceil(missingHp / Math.max(1, healPerPill))))
+            : 1;
       }
       const totalHeal = healPerPill * qtyToUse;
       player.hp = Math.min(player.max_hp, player.hp + totalHeal);
       mapEngine.markDirty(player);
-      message = `Phục dụng ${qtyToUse > 1 ? `x${qtyToUse} ` : ''}${item.name}, hồi ngay +${totalHeal.toLocaleString('en-US')} Sinh Lực!`;
+      message = `Phục dụng ${qtyToUse > 1 ? `x${qtyToUse} ` : ''}${item.name}, hồi ngay +${totalHeal.toLocaleString('en-US')} Sinh Lực${isAntiHealed ? ' (Giảm 50% Hồi Máu)' : ''}!`;
     } else if (item.atkBonusDurationMs) {
       const now = Date.now();
       const baseEnd = Math.max(now, player.atkBuffUntil || 0);
@@ -1424,7 +1439,8 @@ function startLoops() {
         player.last_online = now;
         player.dirty = true;
 
-        const hpRegen = calcHpRegen(player);
+        const hpRegen = applyAntiHealReduction(player, calcHpRegen(player), now);
+        const antiHealUntil = (player.antiHealUntil || 0) > now ? player.antiHealUntil : 0;
         const isAlive = player.hp > 0 && !(player.deadUntil && now < player.deadUntil);
         if (isAlive && player.hp < player.max_hp && hpRegen > 0) {
           player.hp = Math.min(player.max_hp, player.hp + hpRegen);
@@ -1439,6 +1455,7 @@ function startLoops() {
             hp: player.hp,
             max_hp: player.max_hp,
             hp_regen: hpRegen,
+            antiHealUntil,
             pow_energy: player.pow_energy || 0,
           });
         }

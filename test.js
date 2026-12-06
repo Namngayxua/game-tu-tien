@@ -51,7 +51,11 @@ const {
   POW_HIT_GAIN,
   POW_KILL_GAIN,
   POW_RADIUS,
+  SWORD_AURA_RADIUS,
+  SWORD_AURA_ATK_RATIO,
+  ANTI_HEAL_DURATION_MS,
   calcHpRegen,
+  applyAntiHealReduction,
   calcMobTuViDrop,
   calcMobLinhThachDrop,
   calcBossRewardLinhThach,
@@ -273,10 +277,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.17.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.18.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.17.0');
+    assert.strictEqual(health.version, '1.18.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -1354,6 +1358,97 @@ async function runTests() {
     sQ2.disconnect();
     sQ3.disconnect();
     sQOut.disconnect();
+    await sleep(200);
+
+    // 11d. Kiểm tra cơ chế đặc biệt 3 Thần Phẩm: Aura Kiếm Thần 10% ATK (180px) & Giảm 50% hồi máu 10s của Áo Thần
+    assert.strictEqual(SWORD_AURA_RADIUS, 180);
+    assert.strictEqual(SWORD_AURA_ATK_RATIO, 0.1);
+    assert.strictEqual(ANTI_HEAL_DURATION_MS, 10000);
+    assert.strictEqual(applyAntiHealReduction({ antiHealUntil: 0 }, 1000, Date.now()), 1000);
+    assert.strictEqual(applyAntiHealReduction({ antiHealUntil: Date.now() + 5000 }, 1001, Date.now()), 500);
+
+    await runDb(
+      `UPDATE users SET map_id = 'huyet_sat_bi_canh', pos_x = 1200, pos_y = 6800,
+       max_hp = 100000, hp = 20000, atk = 40000, def = 500, canh_gioi = 40,
+       equipped_sword = 'than_kiem_6', equipped_robe = NULL, equipped_pet = 'pet_than_long' WHERE id = ?`,
+      [regQ1.player.id]
+    );
+    await runDb(
+      'INSERT OR REPLACE INTO inventory (user_id, item_id, quantity) VALUES (?, ?, ?)',
+      [regQ1.player.id, 'huyet_khi_dan', 3]
+    );
+    await runDb(
+      `UPDATE users SET map_id = 'huyet_sat_bi_canh', pos_x = 1320, pos_y = 6800,
+       max_hp = 200000, hp = 200000, atk = 500, def = 500, canh_gioi = 40,
+       equipped_sword = NULL, equipped_robe = 'dao_bao_6', equipped_pet = NULL WHERE id = ?`,
+      [regQ2.player.id]
+    );
+    await runDb(
+      `UPDATE users SET map_id = 'huyet_sat_bi_canh', pos_x = 1520, pos_y = 6800,
+       max_hp = 200000, hp = 200000, atk = 500, def = 500, canh_gioi = 40,
+       equipped_sword = NULL, equipped_robe = NULL, equipped_pet = NULL WHERE id = ?`,
+      [regQ3.player.id]
+    );
+
+    const { socket: sDivineAtk, initData: divineInit } = await connectSocket(regQ1.token);
+    const { socket: sDivineDef } = await connectSocket(regQ2.token);
+    const { socket: sDivineFar } = await connectSocket(regQ3.token);
+    sockets.push(sDivineAtk, sDivineDef, sDivineFar);
+    assert.strictEqual(divineInit.player.equipped_pet, 'pet_than_long');
+
+    const auraVfxPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout chờ sword_aura_vfx của than_kiem_6')), 4000);
+      function onAura(pkt) {
+        if (pkt?.attackerId === regQ1.player.id && pkt.hits?.some((h) => h.targetId === regQ2.player.id)) {
+          clearTimeout(timer);
+          sDivineAtk.off('sword_aura_vfx', onAura);
+          resolve(pkt);
+        }
+      }
+      sDivineAtk.on('sword_aura_vfx', onAura);
+    });
+
+    const antiHealPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout chờ anti_heal_debuff của dao_bao_6')), 4000);
+      sDivineAtk.once('anti_heal_debuff', (pkt) => {
+        clearTimeout(timer);
+        resolve(pkt);
+      });
+    });
+
+    const [auraPkt, antiHealPkt] = await Promise.all([auraVfxPromise, antiHealPromise]);
+    assert.strictEqual(auraPkt.radius, 180, 'Aura Kiếm Thần phải có bán kính 180px');
+    const auraHitDef = auraPkt.hits.find((h) => h.targetId === regQ2.player.id);
+    const auraHitFar = auraPkt.hits.find((h) => h.targetId === regQ3.player.id);
+    assert.strictEqual(auraHitDef.damage, 4000, 'Aura than_kiem_6 phải gây đúng 10% tổng ATK (4000)');
+    assert.strictEqual(auraHitFar, undefined, 'Mục tiêu cách 320px (> 180px) không được dính Aura');
+    assert.ok(antiHealPkt.antiHealUntil > Date.now() + 5000, 'Đánh trúng dao_bao_6 phải nhận debuff giảm hồi máu 10s');
+
+    // Kiểm tra hồi máu tự nhiên (tu_vi_tick) & Huyết Khí Đan đều bị giảm 50% trong thời gian dính antiHealUntil
+    const baseRegenAtk = calcHpRegen(divineInit.player);
+    const debuffedTick = await new Promise((r) => sDivineAtk.once('tu_vi_tick', r));
+    assert.strictEqual(
+      debuffedTick.hp_regen,
+      Math.floor(baseRegenAtk * 0.5),
+      'Hồi máu tự nhiên/s phải bị giảm đúng 50% khi dính debuff Áo Thần'
+    );
+    assert.ok(debuffedTick.antiHealUntil > Date.now(), 'tu_vi_tick phải đồng bộ antiHealUntil về client');
+
+    const hpBeforePill = debuffedTick.hp;
+    const debuffedPill = await new Promise((r) =>
+      sDivineAtk.emit('use_item', { itemId: 'huyet_khi_dan', quantity: 1 }, r)
+    );
+    assert.strictEqual(debuffedPill.ok, true);
+    const expectedReducedPillHeal = Math.floor(Math.round(100000 * 0.4) * 0.5);
+    assert.strictEqual(
+      debuffedPill.player.hp - hpBeforePill,
+      expectedReducedPillHeal,
+      'Huyết Khí Đan khi đang dính antiHealUntil phải bị giảm đúng 50% lượng hồi'
+    );
+
+    sDivineAtk.disconnect();
+    sDivineDef.disconnect();
+    sDivineFar.disconnect();
     await sleep(200);
 
     // 12. Kiểm tra Socket rate-limit (chống spam world_chat liên tiếp trong < 1s)
