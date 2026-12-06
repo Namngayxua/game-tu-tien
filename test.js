@@ -288,10 +288,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.20.0, đúng 169 Yêu Thú (80x2 + 4 Boss Huyết Sát + 1 Boss TG + 4 Tứ Linh Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.21.0, đúng 169 Yêu Thú (80x2 + 4 Boss Huyết Sát + 1 Boss TG + 4 Tứ Linh Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.20.0');
+    assert.strictEqual(health.version, '1.21.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -1592,9 +1592,25 @@ async function runTests() {
       hsBossListPkt.bosses.map((b) => b.id),
       ['boss_hs_1', 'boss_hs_2', 'boss_hs_3', 'boss_hs_4']
     );
-    // Kiểm tra không cho bật PK ở bản đồ ngoài Boss Thế Giới
+    // Kiểm tra bật/tắt Hòa Bình <-> PK tại Huyết Sát Bí Cảnh & chặn tuyệt đối PvP khi attacker ở trạng thái Hòa Bình
+    assert.strictEqual(enterHsForList.pk_mode, true, 'Vào Huyết Sát Bí Cảnh mặc định bật PK');
+    const hsPeaceRes = await new Promise((r) => socketFar.emit('toggle_pk', { enabled: false }, r));
+    assert.strictEqual(hsPeaceRes.ok, true);
+    assert.strictEqual(hsPeaceRes.pk_mode, false);
+
+    // Ở trạng thái Hòa Bình (pkMode=false), targetFilter='player' phải bị từ chối với đúng thông báo Hòa Bình
+    const blockedPlayerFilter = await new Promise((r) =>
+      socketFar.emit('cast_skill', { skillId: 1, targetFilter: 'player' }, r)
+    );
+    assert.strictEqual(blockedPlayerFilter.ok, false);
+    assert.ok(blockedPlayerFilter.error.includes('Hòa Bình'));
+
+    // Kiểm tra cấm bật PK tại khu an toàn Thanh Vân Môn
+    await sleep(450);
+    await new Promise((r) => socketFar.emit('change_map', { map_id: 'thanh_van_mon' }, r));
+    await sleep(320);
     const invalidPkRes = await new Promise((r) => socketFar.emit('toggle_pk', { enabled: true }, r));
-    assert.strictEqual(invalidPkRes.ok, false);
+    assert.strictEqual(invalidPkRes.ok, false, 'Khu an toàn Thanh Vân Môn không được phép bật PK');
 
     // 12. Kiểm tra Socket rate-limit (chống spam world_chat liên tiếp trong < 1s)
     const chat1 = await new Promise((r) => socketFar.emit('world_chat', { message: 'Tin 1' }, r));

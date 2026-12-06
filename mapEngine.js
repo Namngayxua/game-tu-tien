@@ -1516,18 +1516,17 @@ function createMapEngine(io, options = {}) {
 
   function canPvpHit(mapInstance, attacker, victim) {
     if (!mapInstance || !attacker || !victim || attacker.id === victim.id) return false;
-    if (mapInstance.meta.allowPk) return true;
-    if (mapInstance.meta.isBossMap) {
-      return Boolean(attacker.pkMode || victim.pkMode);
-    }
-    return false;
+    const mapAllowsPvp = Boolean(mapInstance.meta.allowPk || mapInstance.meta.isBossMap);
+    if (!mapAllowsPvp) return false;
+    // Bắt buộc người tấn công phải đang Bật PK (pkMode === true); Hòa Bình chặn toàn bộ sát thương PvP (kể cả AoE & Aura)
+    return Boolean(attacker.pkMode);
   }
 
   function setPkMode(player, enabled) {
     if (!player) return { ok: false, error: 'Người chơi không hợp lệ' };
     const mapInstance = instances.get(player.map_id);
-    if (!mapInstance || !mapInstance.meta.isBossMap) {
-      return { ok: false, error: 'Chỉ có thể Bật/Tắt chế độ PK Đồ Sát tại bản đồ Boss Thế Giới!' };
+    if (!mapInstance || (!mapInstance.meta.isBossMap && !mapInstance.meta.allowPk)) {
+      return { ok: false, error: 'Khu vực này cấm PK! Chỉ có thể Bật/Tắt PK tại Huyết Sát Bí Cảnh hoặc Boss Thế Giới.' };
     }
     if (player.deadUntil && Date.now() < player.deadUntil) {
       return { ok: false, error: 'Đang trọng thương, không thể đổi trạng thái PK' };
@@ -1545,6 +1544,13 @@ function createMapEngine(io, options = {}) {
     player.map_id = mapInstance.meta.id;
     player.pos_x = clamp(Number(player.pos_x) || mapInstance.meta.spawnX, 0, mapInstance.meta.width);
     player.pos_y = clamp(Number(player.pos_y) || mapInstance.meta.spawnY, 0, mapInstance.meta.height);
+    if (mapInstance.meta.allowPk) {
+      if (player.pkMode === undefined) player.pkMode = true;
+    } else if (!mapInstance.meta.isBossMap) {
+      player.pkMode = false;
+    } else if (player.pkMode === undefined) {
+      player.pkMode = false;
+    }
     player.targetX = player.pos_x;
     player.targetY = player.pos_y;
     player.isMoving = false;
@@ -1632,7 +1638,7 @@ function createMapEngine(io, options = {}) {
     player.map_id = nextMeta.id;
     player.pos_x = nextMeta.spawnX;
     player.pos_y = nextMeta.spawnY;
-    player.pkMode = false;
+    player.pkMode = Boolean(nextMeta.allowPk);
     player.last_online = Date.now();
     player.dirty = true;
 
@@ -1642,7 +1648,7 @@ function createMapEngine(io, options = {}) {
       ok: true,
       map: nextMeta,
       map_id: nextMeta.id,
-      pk_mode: false,
+      pk_mode: Boolean(player.pkMode),
       pos_x: player.pos_x,
       pos_y: player.pos_y,
     };
@@ -2323,18 +2329,27 @@ function createMapEngine(io, options = {}) {
       };
     }
 
-    // Kỹ năng 1 & 2: Kiểm tra mục tiêu & luật PK (Huyết Sát tự do PK; Boss Thế Giới PK khi 1 trong 2 bật pkMode)
+    // Kỹ năng 1 & 2: Kiểm tra mục tiêu, bộ lọc (mob/boss/player) & luật Hòa Bình / Bật PK
+    const targetFilter =
+      payload.targetFilter === 'mob' || payload.targetFilter === 'boss' || payload.targetFilter === 'player'
+        ? payload.targetFilter
+        : null;
     if (payload.targetType === 'player' && !mapInstance.meta.allowPk && !mapInstance.meta.isBossMap) {
-      return { ok: false, error: 'Khu vực này cấm PK! Chỉ có thể giao chiến tại Huyết Sát Bí Cảnh hoặc bật PK ở Boss Thế Giới.' };
+      return { ok: false, error: 'Khu vực này cấm PK! Chỉ có thể giao chiến tại Huyết Sát Bí Cảnh hoặc Boss Thế Giới.' };
+    }
+    if ((payload.targetType === 'player' || targetFilter === 'player') && !player.pkMode) {
+      return { ok: false, error: 'Đang ở trạng thái Hòa Bình, chỉ có thể đánh Quái hoặc Boss!' };
     }
 
     let aimX = Number.isFinite(Number(payload.targetX)) ? Number(payload.targetX) : player.pos_x;
     let aimY = Number.isFinite(Number(payload.targetY)) ? Number(payload.targetY) : player.pos_y;
     let singleTarget = null;
 
-    if (payload.targetType === 'monster' && payload.targetId) {
+    if (payload.targetType === 'monster' && payload.targetId && targetFilter !== 'player') {
       const m = mapInstance.monsters.get(payload.targetId);
-      if (m && m.state !== 'dead') {
+      const matchesFilter =
+        !targetFilter || (targetFilter === 'boss' ? Boolean(m?.isBoss) : !m?.isBoss);
+      if (m && m.state !== 'dead' && matchesFilter) {
         const dist = Math.hypot(m.x - player.pos_x, m.y - player.pos_y);
         if (dist > skill.range) {
           return { ok: false, error: 'Mục tiêu vượt quá tầm thi triển' };
@@ -2353,7 +2368,7 @@ function createMapEngine(io, options = {}) {
         if (!canPvpHit(mapInstance, player, targetPlayer)) {
           return {
             ok: false,
-            error: 'Hãy bật chế độ PK (Đồ Sát) để tấn công người chơi tại Boss Thế Giới!',
+            error: 'Đang ở trạng thái Hòa Bình, chỉ có thể đánh Quái hoặc Boss!',
           };
         }
         if (targetPlayer.deadUntil && now < targetPlayer.deadUntil) {
@@ -2371,15 +2386,24 @@ function createMapEngine(io, options = {}) {
 
     if (skillId === 1 && !singleTarget) {
       let bestDist = skill.range;
-      forEachMonsterInAOI(mapInstance, player.cellIndex, (m) => {
-        if (m.state === 'dead') return;
-        const d = Math.hypot(m.x - player.pos_x, m.y - player.pos_y);
-        if (d <= bestDist) {
-          bestDist = d;
-          singleTarget = { type: 'monster', entity: m };
-        }
-      });
-      if (!singleTarget && (mapInstance.meta.allowPk || mapInstance.meta.isBossMap)) {
+      if (targetFilter !== 'player') {
+        forEachMonsterInAOI(mapInstance, player.cellIndex, (m) => {
+          if (m.state === 'dead') return;
+          if (targetFilter === 'mob' && m.isBoss) return;
+          if (targetFilter === 'boss' && !m.isBoss) return;
+          const d = Math.hypot(m.x - player.pos_x, m.y - player.pos_y);
+          if (d <= bestDist) {
+            bestDist = d;
+            singleTarget = { type: 'monster', entity: m };
+          }
+        });
+      }
+      if (
+        !singleTarget &&
+        targetFilter !== 'mob' &&
+        targetFilter !== 'boss' &&
+        (mapInstance.meta.allowPk || mapInstance.meta.isBossMap)
+      ) {
         forEachPlayerInAOI(mapInstance, player.cellIndex, (other) => {
           if (other.id === player.id || (other.deadUntil && now < other.deadUntil)) return;
           if (!canPvpHit(mapInstance, player, other)) return;
@@ -2391,7 +2415,13 @@ function createMapEngine(io, options = {}) {
         });
       }
       if (!singleTarget) {
-        return { ok: false, error: 'Không có mục tiêu trong tầm Ngự Kiếm' };
+        const emptyMsg =
+          targetFilter === 'boss'
+            ? 'Không có Boss trong tầm Ngự Kiếm'
+            : targetFilter === 'player'
+              ? 'Không có đối thủ trong tầm Ngự Kiếm'
+              : 'Không có mục tiêu trong tầm Ngự Kiếm';
+        return { ok: false, error: emptyMsg };
       }
       aimX = singleTarget.type === 'monster' ? singleTarget.entity.x : singleTarget.entity.pos_x;
       aimY = singleTarget.type === 'monster' ? singleTarget.entity.y : singleTarget.entity.pos_y;
@@ -2568,7 +2598,13 @@ function createMapEngine(io, options = {}) {
     let aimX = Number.isFinite(Number(payload.targetX)) ? Number(payload.targetX) : null;
     let aimY = Number.isFinite(Number(payload.targetY)) ? Number(payload.targetY) : null;
 
-    if (payload.targetId) {
+    if (payload.targetType === 'player' && payload.targetId) {
+      const targetPlayer = findPlayerByIdOnMap(mapInstance, Number(payload.targetId));
+      if (targetPlayer && canPvpHit(mapInstance, player, targetPlayer)) {
+        aimX = targetPlayer.pos_x;
+        aimY = targetPlayer.pos_y;
+      }
+    } else if (payload.targetId) {
       const targetMonster = mapInstance.monsters.get(payload.targetId);
       if (targetMonster && targetMonster.state !== 'dead') {
         aimX = targetMonster.x;
@@ -2579,14 +2615,29 @@ function createMapEngine(io, options = {}) {
     if (aimX === null || aimY === null) {
       let nearest = null;
       let bestDist = POW_RANGE;
-      forEachMonsterInAOI(mapInstance, player.cellIndex, (m) => {
-        if (m.state === 'dead') return;
-        const d = Math.hypot(m.x - player.pos_x, m.y - player.pos_y);
-        if (d <= bestDist) {
-          bestDist = d;
-          nearest = m;
-        }
-      });
+      const powFilter = payload.targetFilter;
+      if (powFilter === 'player') {
+        forEachPlayerInAOI(mapInstance, player.cellIndex, (other) => {
+          if (other.id === player.id || other.hp <= 0 || (other.deadUntil && now < other.deadUntil)) return;
+          if (!canPvpHit(mapInstance, player, other)) return;
+          const d = Math.hypot(other.pos_x - player.pos_x, other.pos_y - player.pos_y);
+          if (d <= bestDist) {
+            bestDist = d;
+            nearest = { x: other.pos_x, y: other.pos_y };
+          }
+        });
+      } else {
+        forEachMonsterInAOI(mapInstance, player.cellIndex, (m) => {
+          if (m.state === 'dead') return;
+          if (powFilter === 'mob' && m.isBoss) return;
+          if (powFilter === 'boss' && !m.isBoss) return;
+          const d = Math.hypot(m.x - player.pos_x, m.y - player.pos_y);
+          if (d <= bestDist) {
+            bestDist = d;
+            nearest = m;
+          }
+        });
+      }
       aimX = nearest ? nearest.x : player.pos_x;
       aimY = nearest ? nearest.y : player.pos_y;
     }
