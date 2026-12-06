@@ -1,0 +1,10 @@
+Đặt ảnh nhân vật tách nền (.png) theo 9 Đại Cảnh Giới tại đây (nếu chưa có, game tự dùng SVG Texture chất lượng cao):
+- tier_1.png (Luyện Khí)
+- tier_2.png (Trúc Cơ)
+- tier_3.png (Kim Đan)
+- tier_4.png (Nguyên Anh)
+- tier_5.png (Hóa Thần)
+- tier_6.png (Luyện Hư)
+- tier_7.png (Hợp Thể)
+- tier_8.png (Đại Thừa)
+- tier_9.png (Độ Kiếp)

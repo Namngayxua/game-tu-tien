@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kiểm tra 15 tài nguyên PNG — Vạn Cổ Tiên Đồ</title>
+  <style>
+    :root { --c1: #2a2f3a; --c2: #1c2029; }
+    body.light-grid { --c1: #e5e7eb; --c2: #cbd5e1; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px;
+      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      background: #0b0e14; color: #f8fafc;
+    }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid #262c3a;
+    }
+    h1 { margin: 0; font-size: 20px; color: #facc15; }
+    .sub { font-size: 13px; color: #94a3b8; margin-top: 4px; }
+    button {
+      background: #1e293b; color: #fde047; border: 1px solid #eab30866;
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600;
+    }
+    button:hover { background: #334155; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: #131822; border: 1px solid #2a3346; border-radius: 12px;
+      overflow: hidden; display: flex; flex-direction: column;
+    }
+    .preview {
+      height: 210px; padding: 12px;
+      display: flex; align-items: center; justify-content: center;
+      background-image:
+        linear-gradient(45deg, var(--c1) 25%, transparent 25%),
+        linear-gradient(-45deg, var(--c1) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, var(--c1) 75%),
+        linear-gradient(-45deg, transparent 75%, var(--c1) 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+      background-color: var(--c2);
+    }
+    .preview img {
+      max-width: 100%; max-height: 100%; object-fit: contain;
+      filter: drop-shadow(0 0 1px rgba(255,255,255,0.25));
+    }
+    .meta { padding: 10px 12px; border-top: 1px solid #222a3a; }
+    .title { font-weight: 700; font-size: 14px; color: #fef08a; }
+    .path { font-family: Consolas, monospace; font-size: 12px; color: #7dd3fc; margin-top: 2px; }
+    .dims { font-size: 11.5px; color: #94a3b8; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Kiểm tra trực quan 15 tài nguyên đã tách (PNG trong suốt)</h1>
+      <div class="sub">Nguồn: raw_assets/all_assets.png • Đầu ra: client/public/assets/</div>
+    </div>
+    <button onclick="document.body.classList.toggle('light-grid')">Đổi nền caro Sáng / Tối</button>
+  </header>
+  <div class="grid">
+    
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/maps/thanh_van_mon.png?v=1796484622274" alt="Thanh Vân Môn" />
+        </div>
+        <div class="meta">
+          <div class="title">Thanh Vân Môn</div>
+          <div class="path">maps/thanh_van_mon.png</div>
+          <div class="dims">618 × 547 px • 687.5 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/maps/van_thu_son.png?v=1796484622274" alt="Vạn Thú Sơn Mạch" />
+        </div>
+        <div class="meta">
+          <div class="title">Vạn Thú Sơn Mạch</div>
+          <div class="path">maps/van_thu_son.png</div>
+          <div class="dims">674 × 529 px • 716.2 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/maps/huyet_sat_bi_canh.png?v=1796484622274" alt="Huyết Sát Bí Cảnh" />
+        </div>
+        <div class="meta">
+          <div class="title">Huyết Sát Bí Cảnh</div>
+          <div class="path">maps/huyet_sat_bi_canh.png</div>
+          <div class="dims">705 × 536 px • 627.9 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/chars/tier_1.png?v=1796484622274" alt="Luyện Khí (Tier 1 - Nam)" />
+        </div>
+        <div class="meta">
+          <div class="title">Luyện Khí (Tier 1 - Nam)</div>
+          <div class="path">chars/tier_1.png</div>
+          <div class="dims">152 × 287 px • 75.2 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/chars/tier_5.png?v=1796484622274" alt="Hóa Thần (Tier 5)" />
+        </div>
+        <div class="meta">
+          <div class="title">Hóa Thần (Tier 5)</div>
+          <div class="path">chars/tier_5.png</div>
+          <div class="dims">298 × 310 px • 171.6 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/chars/tier_9.png?v=1796484622274" alt="Độ Kiếp (Tier 9)" />
+        </div>
+        <div class="meta">
+          <div class="title">Độ Kiếp (Tier 9)</div>
+          <div class="path">chars/tier_9.png</div>
+          <div class="dims">382 × 389 px • 328.7 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/monsters/thanh_long.png?v=1796484622274" alt="Thanh Long Yêu" />
+        </div>
+        <div class="meta">
+          <div class="title">Thanh Long Yêu</div>
+          <div class="path">monsters/thanh_long.png</div>
+          <div class="dims">313 × 308 px • 204.1 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/monsters/thiet_giap_hung.png?v=1796484622274" alt="Thiết Giáp Hùng" />
+        </div>
+        <div class="meta">
+          <div class="title">Thiết Giáp Hùng</div>
+          <div class="path">monsters/thiet_giap_hung.png</div>
+          <div class="dims">272 × 291 px • 179.1 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/monsters/huyet_xa.png?v=1796484622274" alt="Huyết Xà Tinh" />
+        </div>
+        <div class="meta">
+          <div class="title">Huyết Xà Tinh</div>
+          <div class="path">monsters/huyet_xa.png</div>
+          <div class="dims">344 × 264 px • 183.4 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/monsters/hoa_ky_lan.png?v=1796484622274" alt="Hỏa Kỳ Lân" />
+        </div>
+        <div class="meta">
+          <div class="title">Hỏa Kỳ Lân</div>
+          <div class="path">monsters/hoa_ky_lan.png</div>
+          <div class="dims">274 × 293 px • 170.6 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/items/heal_orb.png?v=1796484622274" alt="Huyết Linh Châu" />
+        </div>
+        <div class="meta">
+          <div class="title">Huyết Linh Châu</div>
+          <div class="path">items/heal_orb.png</div>
+          <div class="dims">184 × 193 px • 71.8 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/items/speed_scroll.png?v=1796484622274" alt="Thần Hành Phù" />
+        </div>
+        <div class="meta">
+          <div class="title">Thần Hành Phù</div>
+          <div class="path">items/speed_scroll.png</div>
+          <div class="dims">227 × 189 px • 93.5 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/items/atk_pill.png?v=1796484622274" alt="Cuồng Bạo Đan" />
+        </div>
+        <div class="meta">
+          <div class="title">Cuồng Bạo Đan</div>
+          <div class="path">items/atk_pill.png</div>
+          <div class="dims">189 × 202 px • 88.6 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/items/linh_thach.png?v=1796484622274" alt="Linh Thạch" />
+        </div>
+        <div class="meta">
+          <div class="title">Linh Thạch</div>
+          <div class="path">items/linh_thach.png</div>
+          <div class="dims">195 × 213 px • 95.3 KB</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <img src="./assets/items/linh_thao.png?v=1796484622274" alt="Thanh Linh Thảo" />
+        </div>
+        <div class="meta">
+          <div class="title">Thanh Linh Thảo</div>
+          <div class="path">items/linh_thao.png</div>
+          <div class="dims">189 × 196 px • 86.8 KB</div>
+        </div>
+      </div>
+  </div>
+</body>
+</html>

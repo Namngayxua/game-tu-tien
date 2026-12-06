@@ -1,0 +1,197 @@
+'use strict';
+
+// Hệ thống 5 phẩm chất trang bị: Phàm -> Linh -> Huyền -> Địa -> Thiên
+const RARITIES = Object.freeze({
+  pham: Object.freeze({ id: 'pham', name: 'Phàm Phẩm', color: '#94a3b8', price: 200 }),
+  linh: Object.freeze({ id: 'linh', name: 'Linh Phẩm', color: '#38bdf8', price: 1500 }),
+  huyen: Object.freeze({ id: 'huyen', name: 'Huyền Phẩm', color: '#c084fc', price: 8000 }),
+  dia: Object.freeze({ id: 'dia', name: 'Địa Phẩm', color: '#facc15', price: 35000 }),
+  thien: Object.freeze({ id: 'thien', name: 'Thiên Phẩm', color: '#ef4444', price: 120000 }),
+});
+
+// 5 Trang Phục (robe_1..robe_5) tăng mạnh max_hp & def; 5 Vũ Khí (sword_1..sword_5) tăng mạnh atk & chí mạng
+const EQUIPMENTS = Object.freeze({
+  robe_1: Object.freeze({
+    id: 'robe_1',
+    slot: 'robe',
+    name: 'Thanh Bố Đạo Bào',
+    rarity: 'pham',
+    price: 200,
+    max_hp: 150,
+    def: 12,
+    atk: 0,
+    crit_rate: 0,
+    crit_damage: 0,
+    icon: '/assets/equips/robe_1.png',
+    desc: 'Đạo bào vải thô giản dị của tán tu sơ nhập tiên đồ.',
+  }),
+  robe_2: Object.freeze({
+    id: 'robe_2',
+    slot: 'robe',
+    name: 'Lam Ngọc Pháp Y',
+    rarity: 'linh',
+    price: 1500,
+    max_hp: 600,
+    def: 45,
+    atk: 0,
+    crit_rate: 0,
+    crit_damage: 0,
+    icon: '/assets/equips/robe_2.png',
+    desc: 'Pháp y dệt từ linh ti lam ngọc, khắc trận pháp hộ thể.',
+  }),
+  robe_3: Object.freeze({
+    id: 'robe_3',
+    slot: 'robe',
+    name: 'Tử Hà Tiên Bào',
+    rarity: 'huyen',
+    price: 8000,
+    max_hp: 2400,
+    def: 160,
+    atk: 0,
+    crit_rate: 0,
+    crit_damage: 0,
+    icon: '/assets/equips/robe_3.png',
+    desc: 'Tiên bào tử khí lượn quanh, chống chịu công kích mạnh mẽ.',
+  }),
+  robe_4: Object.freeze({
+    id: 'robe_4',
+    slot: 'robe',
+    name: 'Hoàng Kim Long Giáp',
+    rarity: 'dia',
+    price: 35000,
+    max_hp: 9500,
+    def: 580,
+    atk: 0,
+    crit_rate: 0,
+    crit_damage: 0,
+    icon: '/assets/equips/robe_4.png',
+    desc: 'Chiến giáp rồng vàng rèn từ tinh thiết địa tâm, phòng ngự kiên cố.',
+  }),
+  robe_5: Object.freeze({
+    id: 'robe_5',
+    slot: 'robe',
+    name: 'Thái Cổ Đế Vương Bào',
+    rarity: 'thien',
+    price: 120000,
+    max_hp: 38000,
+    def: 2200,
+    atk: 0,
+    crit_rate: 0,
+    crit_damage: 0,
+    icon: '/assets/equips/robe_5.png',
+    desc: 'Thiên phẩm đạo bào mang hào quang tiên đế, sinh lực và hộ thể tuyệt đỉnh.',
+  }),
+  sword_1: Object.freeze({
+    id: 'sword_1',
+    slot: 'sword',
+    name: 'Thanh Thiết Kiếm',
+    rarity: 'pham',
+    price: 200,
+    max_hp: 0,
+    def: 0,
+    atk: 30,
+    crit_rate: 0.05,
+    crit_damage: 0.15,
+    icon: '/assets/equips/sword_1.png',
+    desc: 'Thiết kiếm tầm thường nhưng sắc bén, phù hợp bước đầu luyện kiếm.',
+  }),
+  sword_2: Object.freeze({
+    id: 'sword_2',
+    slot: 'sword',
+    name: 'Hàn Băng Linh Kiếm',
+    rarity: 'linh',
+    price: 1500,
+    max_hp: 0,
+    def: 0,
+    atk: 125,
+    crit_rate: 0.1,
+    crit_damage: 0.3,
+    icon: '/assets/equips/sword_2.png',
+    desc: 'Linh kiếm khắc phù văn hàn băng, tăng mạnh lực công kích.',
+  }),
+  sword_3: Object.freeze({
+    id: 'sword_3',
+    slot: 'sword',
+    name: 'Tử Tinh Huyền Kiếm',
+    rarity: 'huyen',
+    price: 8000,
+    max_hp: 0,
+    def: 0,
+    atk: 480,
+    crit_rate: 0.16,
+    crit_damage: 0.5,
+    icon: '/assets/equips/sword_3.png',
+    desc: 'Huyền kiếm kết tinh từ tử tinh thạch, kiếm khí chí mạng sắc lạnh.',
+  }),
+  sword_4: Object.freeze({
+    id: 'sword_4',
+    slot: 'sword',
+    name: 'Hoàng Kim Long Kiếm',
+    rarity: 'dia',
+    price: 35000,
+    max_hp: 0,
+    def: 0,
+    atk: 1850,
+    crit_rate: 0.24,
+    crit_damage: 0.8,
+    icon: '/assets/equips/sword_4.png',
+    desc: 'Cự kiếm chạm rồng vàng kim, uy lực khai sơn phá thạch.',
+  }),
+  sword_5: Object.freeze({
+    id: 'sword_5',
+    slot: 'sword',
+    name: 'Phần Thiên Phượng Kiếm',
+    rarity: 'thien',
+    price: 120000,
+    max_hp: 0,
+    def: 0,
+    atk: 7200,
+    crit_rate: 0.35,
+    crit_damage: 1.25,
+    icon: '/assets/equips/sword_5.png',
+    desc: 'Thiên phẩm thần kiếm bùng cháy chân hỏa phượng hoàng, sát thương chí mạng hủy diệt.',
+  }),
+});
+
+const EQUIPMENT_LIST = Object.freeze(Object.values(EQUIPMENTS));
+
+function getEquipment(equipId) {
+  if (typeof equipId !== 'string') return null;
+  return EQUIPMENTS[equipId] || null;
+}
+
+function parseOwnedEquips(raw) {
+  if (Array.isArray(raw)) {
+    return [...new Set(raw.filter((id) => Boolean(EQUIPMENTS[id])))];
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return [...new Set(parsed.filter((id) => Boolean(EQUIPMENTS[id])))];
+      }
+    } catch (_err) {}
+  }
+  return [];
+}
+
+function getEquipmentBonuses(equippedRobeId, equippedSwordId) {
+  const robe = getEquipment(equippedRobeId);
+  const sword = getEquipment(equippedSwordId);
+  return {
+    max_hp: (robe?.max_hp || 0) + (sword?.max_hp || 0),
+    def: (robe?.def || 0) + (sword?.def || 0),
+    atk: (robe?.atk || 0) + (sword?.atk || 0),
+    crit_rate: Number(((robe?.crit_rate || 0) + (sword?.crit_rate || 0)).toFixed(3)),
+    crit_damage: Number(((robe?.crit_damage || 0) + (sword?.crit_damage || 0)).toFixed(3)),
+  };
+}
+
+module.exports = {
+  RARITIES,
+  EQUIPMENTS,
+  EQUIPMENT_LIST,
+  getEquipment,
+  parseOwnedEquips,
+  getEquipmentBonuses,
+};
