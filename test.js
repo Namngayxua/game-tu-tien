@@ -51,6 +51,8 @@ const {
   POW_HIT_GAIN,
   POW_KILL_GAIN,
   POW_RADIUS,
+  REALM_SKILLS,
+  getRealmSkillByLevel,
   SWORD_AURA_RADIUS,
   SWORD_AURA_ATK_RATIO,
   ANTI_HEAL_DURATION_MS,
@@ -288,10 +290,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.21.0, đúng 169 Yêu Thú (80x2 + 4 Boss Huyết Sát + 1 Boss TG + 4 Tứ Linh Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.22.0, đúng 169 Yêu Thú (80x2 + 4 Boss Huyết Sát + 1 Boss TG + 4 Tứ Linh Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.21.0');
+    assert.strictEqual(health.version, '1.22.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -1604,6 +1606,52 @@ async function runTests() {
     );
     assert.strictEqual(blockedPlayerFilter.ok, false);
     assert.ok(blockedPlayerFilter.error.includes('Hòa Bình'));
+
+    // Kiểm tra 6 bậc Tuyệt Kỹ Cảnh Giới [F] (getRealmSkillByLevel + socket use_realm_skill + realm_skill_vfx)
+    assert.strictEqual(REALM_SKILLS.length, 6, 'Phải có đủ 6 bậc Tuyệt Kỹ Cảnh Giới [F]');
+    assert.deepStrictEqual(
+      [1, 10, 28, 46, 64, 82].map((lv) => [getRealmSkillByLevel(lv).tier, getRealmSkillByLevel(lv).name]),
+      [
+        [1, 'Linh Khí Bộc Phát'],
+        [2, 'Thanh Liên Kiếm Vực'],
+        [3, 'Phần Thiên Hỏa Hải'],
+        [4, 'Hư Không Đoạt Hồn'],
+        [5, 'Cửu Tiêu Thần Lôi'],
+        [6, 'Hồng Mông Khai Thiên'],
+      ]
+    );
+    const regRealm = await registerUser('KhaiThienTest');
+    await runDb(
+      'UPDATE users SET canh_gioi = 82, atk = 50000, max_hp = 200000, hp = 150000, map_id = ?, pos_x = 1700, pos_y = 1950 WHERE username = ?',
+      ['tang_boss_the_gioi', 'KhaiThienTest']
+    );
+    const { socket: socketRealm } = await connectSocket(regRealm.token);
+    sockets.push(socketRealm);
+    const realmVfxPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout chờ realm_skill_vfx')), 4000);
+      socketRealm.once('realm_skill_vfx', (pkt) => {
+        clearTimeout(timer);
+        resolve(pkt);
+      });
+    });
+    const realmRes = await new Promise((r) =>
+      socketRealm.emit('use_realm_skill', { targetFilter: 'boss', targetX: 1700, targetY: 1550 }, r)
+    );
+    assert.strictEqual(realmRes.ok, true, `Thi triển Tuyệt Kỹ [F] thất bại: ${realmRes.error}`);
+    assert.strictEqual(realmRes.realmTier, 6, 'Lv.82+ phải thi triển bậc 6 (Hồng Mông Khai Thiên)');
+    assert.strictEqual(realmRes.skillName, 'Hồng Mông Khai Thiên');
+    assert.strictEqual(realmRes.critBuffDurationMs, 5000, 'Bậc 6 phải cấp buff +20% Chí Mạng trong 5s');
+    const realmVfx = await realmVfxPromise;
+    assert.strictEqual(realmVfx.realmTier, 6);
+    assert.strictEqual(realmVfx.critBuffDurationMs, 5000);
+    assert.strictEqual(realmVfx.attackerId, regRealm.player.id);
+    // Kiểm tra chặn spam hồi chiêu
+    await sleep(450);
+    const realmCdRes = await new Promise((r) =>
+      socketRealm.emit('use_realm_skill', { targetFilter: 'boss', targetX: 1700, targetY: 1550 }, r)
+    );
+    assert.strictEqual(realmCdRes.ok, false, 'Tuyệt Kỹ [F] đang hồi chiêu phải bị chặn');
+    socketRealm.disconnect();
 
     // Kiểm tra cấm bật PK tại khu an toàn Thanh Vân Môn
     await sleep(450);

@@ -1367,6 +1367,25 @@ io.on('connection', async (socket) => {
     }
   });
 
+  // Tuyệt kỹ Cảnh Giới [F] biến hóa theo 6 bậc cấp độ (Lv.1 -> Lv.82+)
+  socket.on('use_realm_skill', (payload, ack) => {
+    try {
+      const cb = typeof payload === 'function' ? payload : ack;
+      if (!checkRate('use_realm_skill', cb, 'realm_skill_result')) return;
+      const player = activePlayers.get(userId);
+      if (!player || player.socketId !== socket.id) return;
+
+      const res = mapEngine.useRealmSkill(player, typeof payload === 'object' && payload ? payload : {});
+      return replyEvent(socket, 'realm_skill_result', cb, res);
+    } catch (err) {
+      console.error(`[REALM SKILL] Lỗi thi triển tuyệt kỹ [F] cho #${userId}:`, err);
+      return replyEvent(socket, 'realm_skill_result', typeof payload === 'function' ? payload : ack, {
+        ok: false,
+        error: 'Lỗi thi triển tuyệt kỹ Cảnh Giới',
+      });
+    }
+  });
+
   // Kênh Chat Thế Giới realtime kèm danh hiệu cảnh giới
   socket.on('world_chat', (payload, ack) => {
     if (!checkRate('world_chat', ack)) return;

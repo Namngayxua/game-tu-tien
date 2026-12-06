@@ -445,6 +445,96 @@ const SKILLS = Object.freeze({
   }),
 });
 
+// 6 Bậc Tuyệt Kỹ [F] biến hóa theo Cảnh Giới (Lv.1 -> Lv.82+)
+const REALM_SKILLS = Object.freeze([
+  Object.freeze({
+    tier: 1,
+    id: 'realm_1',
+    minLevel: 1,
+    maxLevel: 9,
+    name: 'Linh Khí Bộc Phát',
+    cooldownMs: 6000,
+    range: 380,
+    aoeRadius: 85,
+    atkMult: 1.6,
+    singleFocused: true,
+  }),
+  Object.freeze({
+    tier: 2,
+    id: 'realm_2',
+    minLevel: 10,
+    maxLevel: 27,
+    name: 'Thanh Liên Kiếm Vực',
+    cooldownMs: 8000,
+    range: 380,
+    aoeRadius: 175,
+    atkMult: 2.2,
+    slowRatio: 0.3,
+    slowMs: 3000,
+  }),
+  Object.freeze({
+    tier: 3,
+    id: 'realm_3',
+    minLevel: 28,
+    maxLevel: 45,
+    name: 'Phần Thiên Hỏa Hải',
+    cooldownMs: 10000,
+    range: 390,
+    aoeRadius: 195,
+    atkMult: 1.8,
+    burnAtkRatio: 0.6,
+    burnTicks: 4,
+  }),
+  Object.freeze({
+    tier: 4,
+    id: 'realm_4',
+    minLevel: 46,
+    maxLevel: 63,
+    name: 'Hư Không Đoạt Hồn',
+    cooldownMs: 11000,
+    range: 400,
+    aoeRadius: 215,
+    atkMult: 2.8,
+    pullToCenter: true,
+    lifestealRatio: 0.08,
+  }),
+  Object.freeze({
+    tier: 5,
+    id: 'realm_5',
+    minLevel: 64,
+    maxLevel: 81,
+    name: 'Cửu Tiêu Thần Lôi',
+    cooldownMs: 12000,
+    range: 410,
+    aoeRadius: 225,
+    atkMult: 3.6,
+    armorPenRatio: 0.3,
+    stunMs: 1500,
+  }),
+  Object.freeze({
+    tier: 6,
+    id: 'realm_6',
+    minLevel: 82,
+    maxLevel: Infinity,
+    name: 'Hồng Mông Khai Thiên',
+    cooldownMs: 14000,
+    range: 440,
+    aoeRadius: 255,
+    atkMult: 4.5,
+    trueDamage: true,
+    critBuffBonus: 0.2,
+    critBuffMs: 5000,
+  }),
+]);
+
+function getRealmSkillByLevel(level) {
+  const lv = Math.max(1, Number(level) || 1);
+  for (let i = REALM_SKILLS.length - 1; i >= 0; i--) {
+    if (lv >= REALM_SKILLS[i].minLevel) return REALM_SKILLS[i];
+  }
+  return REALM_SKILLS[0];
+}
+
 const MAPS = Object.freeze({
   thanh_van_mon: Object.freeze({
     id: 'thanh_van_mon',
@@ -807,7 +897,8 @@ function rollWeaponCrit(player, baseDmg, target = null) {
   if (target?.isWorldBoss && bonus.bossDamageBonus > 0) {
     dmgAfterPassive = Math.round(dmgAfterPassive * (1 + bonus.bossDamageBonus));
   }
-  const critRate = bonus.crit_rate || 0;
+  const extraCrit = Date.now() < (player.critBuffUntil || 0) ? player.critBuffBonus || 0.2 : 0;
+  const critRate = Math.min(1, (bonus.crit_rate || 0) + extraCrit);
   if (critRate > 0 && Math.random() < critRate) {
     const mult = 1.5 + (bonus.crit_damage || 0);
     return { damage: Math.max(dmgAfterPassive + 1, Math.round(dmgAfterPassive * mult)), isCrit: true };
@@ -2725,6 +2816,7 @@ function createMapEngine(io, options = {}) {
     const strikePacket = {
       attackerId: player.id,
       attackerName: player.username,
+      attackerLevel: player.canh_gioi || 1,
       fromX: Math.round(player.pos_x),
       fromY: Math.round(player.pos_y),
       toX: Math.round(aimX),
@@ -2741,6 +2833,335 @@ function createMapEngine(io, options = {}) {
       ok: true,
       pow_energy: 0,
       radius: POW_RADIUS,
+      hits,
+    };
+  }
+
+  // Tuyệt Kỹ [F] biến hóa theo 6 bậc Cảnh Giới (Lv.1 -> Lv.82+)
+  function useRealmSkill(player, payload = {}) {
+    const now = Date.now();
+    if (player.deadUntil && now < player.deadUntil) {
+      return { ok: false, error: 'Đang trọng thương, chờ hồi sinh' };
+    }
+    if (player.stunUntil && now < player.stunUntil) {
+      return { ok: false, error: 'Đang bị choáng, chưa thể thi triển tuyệt kỹ' };
+    }
+
+    const rSkill = getRealmSkillByLevel(player.canh_gioi);
+    player.cooldowns = player.cooldowns || {};
+    const readyAt = player.cooldowns.realm || 0;
+    if (now < readyAt) {
+      return {
+        ok: false,
+        error: `${rSkill.name} đang hồi chiêu`,
+        remainingMs: readyAt - now,
+      };
+    }
+
+    const mapInstance = instances.get(player.map_id);
+    if (!mapInstance || player.cellIndex == null) {
+      return { ok: false, error: 'Bản đồ không hợp lệ' };
+    }
+
+    const targetFilter =
+      payload.targetFilter === 'mob' || payload.targetFilter === 'boss' || payload.targetFilter === 'player'
+        ? payload.targetFilter
+        : null;
+    if ((payload.targetType === 'player' || targetFilter === 'player') && !player.pkMode) {
+      return { ok: false, error: 'Đang ở trạng thái Hòa Bình, chỉ có thể đánh Quái hoặc Boss!' };
+    }
+
+    cancelGathering(player, 'Đã thi triển tuyệt kỹ Cảnh Giới nên hủy thu thập');
+
+    let aimX = Number.isFinite(Number(payload.targetX)) ? Number(payload.targetX) : null;
+    let aimY = Number.isFinite(Number(payload.targetY)) ? Number(payload.targetY) : null;
+    let lockedSingle = null;
+
+    if (payload.targetType === 'player' && payload.targetId) {
+      const tp = findPlayerByIdOnMap(mapInstance, Number(payload.targetId));
+      if (tp && canPvpHit(mapInstance, player, tp) && (!tp.deadUntil || now >= tp.deadUntil)) {
+        aimX = tp.pos_x;
+        aimY = tp.pos_y;
+        lockedSingle = { type: 'player', entity: tp };
+      }
+    } else if (payload.targetId && targetFilter !== 'player') {
+      const tm = mapInstance.monsters.get(payload.targetId);
+      const okFilter = !targetFilter || (targetFilter === 'boss' ? Boolean(tm?.isBoss) : !tm?.isBoss);
+      if (tm && tm.state !== 'dead' && okFilter) {
+        aimX = tm.x;
+        aimY = tm.y;
+        lockedSingle = { type: 'monster', entity: tm };
+      }
+    }
+
+    if (aimX === null || aimY === null) {
+      let bestDist = rSkill.range;
+      if (targetFilter === 'player') {
+        forEachPlayerInAOI(mapInstance, player.cellIndex, (other) => {
+          if (other.id === player.id || other.hp <= 0 || (other.deadUntil && now < other.deadUntil)) return;
+          if (!canPvpHit(mapInstance, player, other)) return;
+          const d = Math.hypot(other.pos_x - player.pos_x, other.pos_y - player.pos_y);
+          if (d <= bestDist) {
+            bestDist = d;
+            lockedSingle = { type: 'player', entity: other };
+          }
+        });
+      } else {
+        forEachMonsterInAOI(mapInstance, player.cellIndex, (m) => {
+          if (m.state === 'dead') return;
+          if (targetFilter === 'mob' && m.isBoss) return;
+          if (targetFilter === 'boss' && !m.isBoss) return;
+          const d = Math.hypot(m.x - player.pos_x, m.y - player.pos_y);
+          if (d <= bestDist) {
+            bestDist = d;
+            lockedSingle = { type: 'monster', entity: m };
+          }
+        });
+      }
+      aimX = lockedSingle
+        ? lockedSingle.type === 'monster'
+          ? lockedSingle.entity.x
+          : lockedSingle.entity.pos_x
+        : player.pos_x;
+      aimY = lockedSingle
+        ? lockedSingle.type === 'monster'
+          ? lockedSingle.entity.y
+          : lockedSingle.entity.pos_y
+        : player.pos_y;
+    }
+
+    const distToAim = Math.hypot(aimX - player.pos_x, aimY - player.pos_y);
+    if (distToAim > rSkill.range) {
+      const ratio = rSkill.range / distToAim;
+      aimX = player.pos_x + (aimX - player.pos_x) * ratio;
+      aimY = player.pos_y + (aimY - player.pos_y) * ratio;
+    }
+    aimX = clamp(aimX, 0, mapInstance.meta.width);
+    aimY = clamp(aimY, 0, mapInstance.meta.height);
+
+    player.cooldowns.realm = now + rSkill.cooldownMs;
+
+    const effectiveAtk =
+      now < (player.atkBuffUntil || 0)
+        ? Math.round(player.atk * (1 + ATK_PILL_BONUS))
+        : player.atk;
+
+    // Bậc 6 (Hồng Mông Khai Thiên): kích hoạt buff +20% Chí Mạng trong 5s trước khi tính sát thương
+    let critBuffDurationMs = 0;
+    if (rSkill.critBuffBonus && rSkill.critBuffMs) {
+      player.critBuffBonus = rSkill.critBuffBonus;
+      player.critBuffUntil = now + rSkill.critBuffMs;
+      critBuffDurationMs = rSkill.critBuffMs;
+    }
+
+    const computeRealmHitDamage = (targetDef, targetObj = null) => {
+      let base;
+      if (rSkill.trueDamage) {
+        base = Math.max(10, Math.round(effectiveAtk * rSkill.atkMult));
+      } else {
+        const effDef = rSkill.armorPenRatio
+          ? Math.round((Number(targetDef) || 0) * (1 - rSkill.armorPenRatio))
+          : Number(targetDef) || 0;
+        base = calcDamage(effectiveAtk, effDef, rSkill.atkMult);
+      }
+      return rollWeaponCrit(player, base, targetObj);
+    };
+
+    const hits = [];
+    let totalDamageDealt = 0;
+    let powGainTotal = 0;
+    const { index: aimCell } = getCellCoordsForMap(mapInstance, aimX, aimY);
+
+    const hitMonster = (m) => {
+      if (!m || m.state === 'dead' || m.hp <= 0) return;
+      // Bậc 4 (Hư Không Đoạt Hồn): hút kéo quái thường về gần tâm vết nứt
+      if (rSkill.pullToCenter && !m.isBoss) {
+        const pdx = aimX - m.x;
+        const pdy = aimY - m.y;
+        const pd = Math.hypot(pdx, pdy);
+        if (pd > 28) {
+          const pull = Math.min(pd - 24, 150);
+          m.x = clamp(m.x + (pdx / pd) * pull, 40, mapInstance.meta.width - 40);
+          m.y = clamp(m.y + (pdy / pd) * pull, 40, mapInstance.meta.height - 40);
+          const { index: newCell } = getCellCoordsForMap(mapInstance, m.x, m.y);
+          if (newCell !== m.cellIndex) {
+            handleMonsterCellTransition(mapInstance, m, m.cellIndex, newCell);
+          }
+        }
+      }
+      if (rSkill.slowMs) {
+        m.slowUntil = Math.max(m.slowUntil || 0, now + rSkill.slowMs);
+        m.slowRatio = rSkill.slowRatio || 0.3;
+      }
+      if (rSkill.stunMs && !m.isBoss) {
+        m.stunUntil = Math.max(m.stunUntil || 0, now + rSkill.stunMs);
+      }
+      if (rSkill.burnTicks && rSkill.burnAtkRatio) {
+        m.burn = {
+          attackerId: player.id,
+          attackerName: player.username,
+          dmgPerTick: Math.max(5, Math.round(effectiveAtk * rSkill.burnAtkRatio)),
+          ticksLeft: rSkill.burnTicks,
+          nextTickAt: now + 1000,
+        };
+      }
+
+      const { damage: dmg, isCrit } = computeRealmHitDamage(m.def, m);
+      const actualDmg = Math.min(m.hp, dmg);
+      m.hp = Math.max(0, m.hp - dmg);
+      m.aoiDirty = true;
+      totalDamageDealt += actualDmg;
+      if (m.isBoss) recordBossDamage(mapInstance, m, player, actualDmg);
+
+      powGainTotal += POW_HIT_GAIN;
+      let killed = false;
+      if (m.hp <= 0) {
+        killed = true;
+        powGainTotal += POW_KILL_GAIN;
+        handleMonsterKilled(mapInstance, m, player, now);
+      } else {
+        m.state = 'chase';
+        m.aggroTargetId = player.id;
+      }
+      hits.push({
+        targetType: 'monster',
+        targetId: m.id,
+        x: Math.round(m.x),
+        y: Math.round(m.y),
+        damage: dmg,
+        isCrit,
+        trueDamage: Boolean(rSkill.trueDamage),
+        stunned: Boolean(rSkill.stunMs && !m.isBoss),
+        slowed: Boolean(rSkill.slowMs),
+        burning: Boolean(rSkill.burnTicks),
+        killed,
+      });
+    };
+
+    const hitPlayer = (other) => {
+      if (!other || other.id === player.id || other.hp <= 0 || (other.deadUntil && now < other.deadUntil)) return;
+      if (!canPvpHit(mapInstance, player, other)) return;
+      if (rSkill.pullToCenter) {
+        const pdx = aimX - other.pos_x;
+        const pdy = aimY - other.pos_y;
+        const pd = Math.hypot(pdx, pdy);
+        if (pd > 28) {
+          const pull = Math.min(pd - 24, 130);
+          other.pos_x = clamp(other.pos_x + (pdx / pd) * pull, 40, mapInstance.meta.width - 40);
+          other.pos_y = clamp(other.pos_y + (pdy / pd) * pull, 40, mapInstance.meta.height - 40);
+          other.isMoving = false;
+          other.aoiDirty = true;
+        }
+      }
+      if (rSkill.slowMs) {
+        other.slowUntil = Math.max(other.slowUntil || 0, now + rSkill.slowMs);
+        other.slowRatio = rSkill.slowRatio || 0.3;
+      }
+      if (rSkill.stunMs) {
+        other.stunUntil = Math.max(other.stunUntil || 0, now + rSkill.stunMs);
+        other.isMoving = false;
+      }
+      if (rSkill.burnTicks && rSkill.burnAtkRatio) {
+        other.burn = {
+          attackerId: player.id,
+          attackerName: player.username,
+          dmgPerTick: Math.max(5, Math.round(effectiveAtk * rSkill.burnAtkRatio)),
+          ticksLeft: rSkill.burnTicks,
+          nextTickAt: now + 1000,
+        };
+      }
+      const { damage: raw, isCrit } = computeRealmHitDamage(other.def, null);
+      const res = applyDamageToPlayer(other, raw, player.username, now, player);
+      totalDamageDealt += res.damage;
+      hits.push({
+        targetType: 'player',
+        targetId: other.id,
+        x: Math.round(other.pos_x),
+        y: Math.round(other.pos_y),
+        damage: res.damage,
+        isCrit,
+        absorbed: res.absorbed,
+        trueDamage: Boolean(rSkill.trueDamage),
+        stunned: Boolean(rSkill.stunMs),
+        slowed: Boolean(rSkill.slowMs),
+        burning: Boolean(rSkill.burnTicks),
+        killed: res.killed,
+      });
+    };
+
+    if (rSkill.singleFocused && lockedSingle) {
+      if (lockedSingle.type === 'monster') hitMonster(lockedSingle.entity);
+      else hitPlayer(lockedSingle.entity);
+    } else {
+      if (targetFilter !== 'player') {
+        forEachMonsterInAOI(mapInstance, aimCell, (m) => {
+          if (m.state === 'dead' || m.hp <= 0) return;
+          if (targetFilter === 'mob' && m.isBoss) return;
+          if (targetFilter === 'boss' && !m.isBoss) return;
+          if (Math.hypot(m.x - aimX, m.y - aimY) > rSkill.aoeRadius) return;
+          hitMonster(m);
+        });
+      }
+      if (mapInstance.meta.allowPk || mapInstance.meta.isBossMap) {
+        forEachPlayerInAOI(mapInstance, aimCell, (other) => {
+          if (Math.hypot(other.pos_x - aimX, other.pos_y - aimY) > rSkill.aoeRadius) return;
+          hitPlayer(other);
+        });
+      }
+    }
+
+    // Bậc 4 (Hư Không Đoạt Hồn): hồi HP bằng 8% tổng sát thương gây ra (áp dụng anti-heal nếu có)
+    let healAmt = 0;
+    if (rSkill.lifestealRatio && totalDamageDealt > 0 && player.hp > 0) {
+      const rawHeal = Math.max(1, Math.round(totalDamageDealt * rSkill.lifestealRatio));
+      healAmt = applyAntiHealReduction(player, rawHeal, now);
+      if (healAmt > 0) {
+        player.hp = Math.min(player.max_hp, player.hp + healAmt);
+        player.aoiDirty = true;
+        player.dirty = true;
+      }
+    }
+
+    if (powGainTotal > 0) {
+      addPowEnergy(player, powGainTotal);
+    }
+
+    const vfxPacket = {
+      realmTier: rSkill.tier,
+      skillId: rSkill.id,
+      skillName: rSkill.name,
+      attackerId: player.id,
+      attackerName: player.username,
+      attackerLevel: player.canh_gioi || 1,
+      fromX: Math.round(player.pos_x),
+      fromY: Math.round(player.pos_y),
+      toX: Math.round(aimX),
+      toY: Math.round(aimY),
+      radius: rSkill.aoeRadius,
+      hits,
+      healAmt,
+      critBuffDurationMs,
+      timestamp: now,
+    };
+
+    // Phát sự kiện tuyệt kỹ Cảnh Giới tới toàn bộ người chơi trong cùng bản đồ
+    for (const p of mapInstance.players) {
+      if (p.socketId) {
+        io.to(p.socketId).emit('realm_skill_vfx', vfxPacket);
+      }
+    }
+
+    return {
+      ok: true,
+      realmTier: rSkill.tier,
+      skillId: rSkill.id,
+      skillName: rSkill.name,
+      cooldownMs: rSkill.cooldownMs,
+      pow_energy: player.pow_energy || 0,
+      hp: player.hp,
+      max_hp: player.max_hp,
+      healAmt,
+      critBuffDurationMs,
       hits,
     };
   }
@@ -2833,6 +3254,33 @@ function createMapEngine(io, options = {}) {
     const mapCy = mapH / 2;
 
     for (const m of mapInstance.monsters.values()) {
+      if (m.state !== 'dead' && m.burn && m.burn.ticksLeft > 0 && now >= m.burn.nextTickAt) {
+        m.burn.ticksLeft -= 1;
+        m.burn.nextTickAt = now + 1000;
+        const burnDmg = m.burn.dmgPerTick;
+        const actualBurn = Math.min(m.hp, burnDmg);
+        m.hp = Math.max(0, m.hp - burnDmg);
+        m.aoiDirty = true;
+        const burnAttacker = (activePlayers && activePlayers.get(m.burn.attackerId)) || null;
+        if (m.isBoss && burnAttacker) recordBossDamage(mapInstance, m, burnAttacker, actualBurn);
+        if (m.hp <= 0) {
+          m.burn = null;
+          handleMonsterKilled(mapInstance, m, burnAttacker, now);
+        }
+        emitToAOIAtCell(mapInstance, m.cellIndex, 'realm_skill_burn_tick', {
+          targetType: 'monster',
+          targetId: m.id,
+          x: Math.round(m.x),
+          y: Math.round(m.y),
+          damage: burnDmg,
+          timestamp: now,
+        });
+        if (m.state === 'dead') {
+          dirtyMonsters.push(m);
+          continue;
+        }
+      }
+
       if (m.state === 'dead') {
         if (now >= m.respawnAt) {
           m.state = 'patrol';
@@ -3065,6 +3513,13 @@ function createMapEngine(io, options = {}) {
           m.aggroTargetId = null;
         }
       } else if (m.state === 'chase') {
+        if (m.stunUntil && now < m.stunUntil) {
+          if (m.aoiDirty) {
+            dirtyMonsters.push(m);
+            m.aoiDirty = false;
+          }
+          continue;
+        }
         const target = findPlayerByIdOnMap(mapInstance, m.aggroTargetId);
         const targetDead = !target || (target.deadUntil && now < target.deadUntil);
         const distFromHome = Math.hypot(m.x - m.homeX, m.y - m.homeY);
@@ -3112,7 +3567,8 @@ function createMapEngine(io, options = {}) {
               });
             }
           } else {
-            const step = m.speed * dt;
+            const slowMult = m.slowUntil && now < m.slowUntil ? 1 - (m.slowRatio || 0.3) : 1;
+            const step = m.speed * slowMult * dt;
             const ratio = Math.min(1, step / dist);
             m.x = clamp(m.x + dx * ratio, 0, mapW);
             m.y = clamp(m.y + dy * ratio, 0, mapH);
@@ -3443,10 +3899,28 @@ function createMapEngine(io, options = {}) {
               }
             }
 
-            if (player.isMoving) {
+            if (player.burn && player.burn.ticksLeft > 0 && now >= player.burn.nextTickAt) {
+              player.burn.ticksLeft -= 1;
+              player.burn.nextTickAt = now + 1000;
+              const burnAttacker = (activePlayers && activePlayers.get(player.burn.attackerId)) || null;
+              const burnRes = applyDamageToPlayer(player, player.burn.dmgPerTick, player.burn.attackerName || 'Hỏa Hải', now, burnAttacker);
+              if (burnRes.killed) player.burn = null;
+              emitToAOIAtCell(mapInstance, player.cellIndex, 'realm_skill_burn_tick', {
+                targetType: 'player',
+                targetId: player.id,
+                x: Math.round(player.pos_x),
+                y: Math.round(player.pos_y),
+                damage: burnRes.damage,
+                timestamp: now,
+              });
+              if (burnRes.killed) continue;
+            }
+
+            if (player.isMoving && !(player.stunUntil && now < player.stunUntil)) {
               let speedMult = 1;
               if (now < (player.buffUntil || 0)) speedMult += SHIELD_SPEED_BONUS;
               if (now < (player.speedBuffUntil || 0)) speedMult += SPEED_SCROLL_BONUS;
+              if (now < (player.slowUntil || 0)) speedMult *= 1 - (player.slowRatio || 0.3);
               const maxStep = PLAYER_SPEED * speedMult * dt;
 
               const dx = player.targetX - player.pos_x;
@@ -3600,6 +4074,7 @@ function createMapEngine(io, options = {}) {
     pickupGroundItem,
     castSkill,
     usePow,
+    useRealmSkill,
     markDirty,
     emitToAOI,
     getStats,
@@ -3613,6 +4088,8 @@ module.exports = {
   MAP_ZONES,
   AREA_BOSSES_CONFIG,
   SKILLS,
+  REALM_SKILLS,
+  getRealmSkillByLevel,
   GROUND_ITEM_TYPES,
   DEFAULT_MAP_ID,
   MAP_WIDTH,

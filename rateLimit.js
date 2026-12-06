@@ -40,6 +40,7 @@ const SOCKET_EVENT_INTERVALS = Object.freeze({
   world_chat: 1000,
   cast_skill: 200,
   use_pow: 500,
+  use_realm_skill: 400,
   dot_pha: 1000,
   move_to: 60,
   pickup_item: 80,
