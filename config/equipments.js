@@ -200,7 +200,7 @@ const EQUIPMENTS = Object.freeze({
     crit_rate: 0.35,
     crit_damage: 1.5,
     bossDamageBonus: 0.15,
-    icon: '/assets/equips/than_kiem_6.svg',
+    icon: '/items/than_kiem_6.png',
     desc: 'Thần kiếm đỏ-vàng lôi điện hoành tráng. Nội tại: +15% sát thương lên Boss Thế Giới.',
   }),
   dao_bao_6: Object.freeze({
@@ -219,7 +219,7 @@ const EQUIPMENTS = Object.freeze({
     crit_rate: 0,
     crit_damage: 0,
     hpRegenPct: 0.02,
-    icon: '/assets/equips/dao_bao_6.svg',
+    icon: '/items/dao_bao_6.png',
     desc: 'Thần giáp hoàng kim lộng lẫy có dải lụa bay. Nội tại: Hồi +2% HP tối đa mỗi giây.',
   }),
   pet_than_long: Object.freeze({
@@ -241,7 +241,7 @@ const EQUIPMENTS = Object.freeze({
     defPct: 0.15,
     tuViPct: 0.2,
     autoPickupRadius: 220,
-    icon: '/assets/equips/pet_than_long.svg',
+    icon: '/items/pet_than_long.png',
     desc: 'Linh Thú Thần Phẩm tự động nhặt đồ & Linh Thạch trong 220px. Nội tại: +15% ATK, +15% DEF, +20% Tu Vi/s.',
   }),
 });
