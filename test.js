@@ -256,10 +256,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.15.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.16.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.15.0');
+    assert.strictEqual(health.version, '1.16.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -521,7 +521,7 @@ async function runTests() {
       socketA.emit('use_item', { itemId: 'cuong_bao_dan' }, r)
     );
     assert.strictEqual(useCb.ok, true, 'Dùng nhanh Cuồng Bạo Đan phải thành công');
-    assert.strictEqual(useCb.atkBuffDurationMs, 12000, 'Cuồng Bạo Đan phải kích hoạt buff 12s');
+    assert.ok(useCb.atkBuffDurationMs >= 12000, 'Cuồng Bạo Đan phải kích hoạt/cộng dồn buff tối thiểu 12s');
 
     // 8b. Kiểm tra Luyện Đan tối đa (craftAll: true) & Phục Dụng hàng loạt (quantity >= 1, nhịp 180ms không bị rate-limit)
     const regDan = await registerUser('DanSu');
@@ -1169,6 +1169,87 @@ async function runTests() {
       !lbAfterLeave.players.some((p) => p.username === 'HanLap'),
       'Người chơi đã offline tuyệt đối không được xuất hiện trên BXH Online'
     );
+
+    // 11b. Kiểm tra Bảng Quản Trị Admin (Tiên Đế Lệnh): 403 sai key, GET users, update-inventory, update-player & realtime admin_player_sync
+    const badAdminRes = await fetch(`${BASE_URL}/api/admin/users`, {
+      headers: { 'x-admin-key': 'sai_mat_khau' },
+    });
+    assert.strictEqual(badAdminRes.status, 403, 'Sai x-admin-key phải trả về 403');
+
+    const adminKey = process.env.ADMIN_KEY || 'nnx_admin_2026';
+    const adminUsersRes = await fetch(`${BASE_URL}/api/admin/users`, {
+      headers: { 'x-admin-key': adminKey },
+    });
+    assert.strictEqual(adminUsersRes.status, 200);
+    const adminUsersJson = await adminUsersRes.json();
+    assert.strictEqual(adminUsersJson.ok, true);
+    const farAdminRow = adminUsersJson.users.find((u) => u.id === regFar.player.id);
+    assert.ok(farAdminRow && farAdminRow.online === true, 'FarPlayer đang online phải hiện trạng thái online=true');
+    const hanLapAdminRow = adminUsersJson.users.find((u) => u.id === regA.player.id);
+    assert.ok(hanLapAdminRow && hanLapAdminRow.online === false, 'HanLap đã thoát phải hiện trạng thái online=false');
+
+    // Cấp vật phẩm tiêu hao (add x25 tu_khi_dan) & Thần Vật (pet_than_long) cho FarPlayer đang online -> kiểm tra admin_player_sync realtime
+    const syncPillPromise = new Promise((r) => socketFar.once('admin_player_sync', r));
+    const addPillRes = await fetch(`${BASE_URL}/api/admin/update-inventory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+      body: JSON.stringify({ userId: regFar.player.id, action: 'add', itemId: 'tu_khi_dan', quantity: 25 }),
+    });
+    assert.strictEqual(addPillRes.status, 200);
+    const syncPillEvt = await syncPillPromise;
+    assert.strictEqual(syncPillEvt.player.inventory.tu_khi_dan, 25);
+
+    const syncPetPromise = new Promise((r) => socketFar.once('admin_player_sync', r));
+    const addPetRes = await fetch(`${BASE_URL}/api/admin/update-inventory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+      body: JSON.stringify({ userId: regFar.player.id, action: 'add', itemId: 'pet_than_long', quantity: 1 }),
+    });
+    assert.strictEqual(addPetRes.status, 200);
+    const syncPetEvt = await syncPetPromise;
+    assert.ok(syncPetEvt.player.owned_equips.includes('pet_than_long'));
+
+    // Đặt số lượng tu_khi_dan = 10 & xóa pet_than_long (đợi luôn sự kiện admin_player_sync tương ứng)
+    const syncSetPromise = new Promise((r) => socketFar.once('admin_player_sync', r));
+    const setPillRes = await (
+      await fetch(`${BASE_URL}/api/admin/update-inventory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        body: JSON.stringify({ userId: regFar.player.id, action: 'set', itemId: 'tu_khi_dan', quantity: 10 }),
+      })
+    ).json();
+    assert.strictEqual(setPillRes.ok, true);
+    assert.strictEqual(setPillRes.user.inventory.tu_khi_dan, 10);
+    assert.strictEqual((await syncSetPromise).player.inventory.tu_khi_dan, 10);
+
+    const syncRemovePromise = new Promise((r) => socketFar.once('admin_player_sync', r));
+    const removePetRes = await (
+      await fetch(`${BASE_URL}/api/admin/update-inventory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        body: JSON.stringify({ userId: regFar.player.id, action: 'remove', itemId: 'pet_than_long' }),
+      })
+    ).json();
+    assert.strictEqual(removePetRes.ok, true);
+    assert.ok(!removePetRes.user.owned_equips.includes('pet_than_long'));
+    assert.ok(!(await syncRemovePromise).player.owned_equips.includes('pet_than_long'));
+
+    // Cập nhật nhanh level & linhThach -> kiểm tra đồng bộ realtime & SQLite
+    const syncPlayerPromise = new Promise((r) => socketFar.once('admin_player_sync', r));
+    const updPlayerRes = await fetch(`${BASE_URL}/api/admin/update-player`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+      body: JSON.stringify({ userId: regFar.player.id, level: 50, linhThach: 999999 }),
+    });
+    assert.strictEqual(updPlayerRes.status, 200);
+    const syncPlayerEvt = await syncPlayerPromise;
+    assert.strictEqual(syncPlayerEvt.player.canh_gioi, 50);
+    assert.strictEqual(syncPlayerEvt.player.linh_thach, 999999);
+    const savedFarAdminRow = await queryDbRow('SELECT canh_gioi, linh_thach FROM users WHERE id = ?', [
+      regFar.player.id,
+    ]);
+    assert.strictEqual(savedFarAdminRow.canh_gioi, 50);
+    assert.strictEqual(savedFarAdminRow.linh_thach, 999999);
 
     // 12. Kiểm tra Socket rate-limit (chống spam world_chat liên tiếp trong < 1s)
     const chat1 = await new Promise((r) => socketFar.emit('world_chat', { message: 'Tin 1' }, r));

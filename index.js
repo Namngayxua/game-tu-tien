@@ -45,6 +45,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const JWT_SECRET = process.env.JWT_SECRET;
+const ADMIN_KEY = process.env.ADMIN_KEY || 'nnx_admin_2026';
 
 if (!JWT_SECRET) {
   console.error('[FATAL] Thiếu biến môi trường JWT_SECRET trong file .env');
@@ -265,6 +266,80 @@ function authenticateHttpRequest(req, res, next) {
   }
 }
 
+function authenticateAdminRequest(req, res, next) {
+  const provided = typeof req.headers['x-admin-key'] === 'string' ? req.headers['x-admin-key'].trim() : '';
+  if (!provided || provided !== ADMIN_KEY) {
+    return res.status(403).json({
+      ok: false,
+      error: 'Sai mật khẩu Tiên Đế Lệnh (403 Forbidden)',
+    });
+  }
+  return next();
+}
+
+function formatAdminUserRow(p, online) {
+  const realm = getRealm(p.canh_gioi);
+  return {
+    id: p.id,
+    username: p.username,
+    online: Boolean(online),
+    level: Math.max(1, Number(p.canh_gioi) || 1),
+    realm_name: realm.name,
+    linhThach: Math.max(0, Number(p.linh_thach) || 0),
+    tu_vi: Math.max(0, Number(p.tu_vi) || 0),
+    cong_phap_lv: normalizeCongPhapLv(p.cong_phap_lv),
+    map_id: p.map_id || DEFAULT_MAP_ID,
+    inventory: { ...(p.inventory || {}) },
+    owned_equips: parseOwnedEquips(p.owned_equips),
+    equipped: {
+      robe: p.equipped_robe || null,
+      sword: p.equipped_sword || null,
+      pet: p.equipped_pet || null,
+    },
+  };
+}
+
+function triggerAdminTelegramBackup() {
+  runTelegramBackup({
+    version: APP_VERSION,
+    onlineCount: activePlayers.size,
+    flushBeforeBackup: flushDirtyPlayers,
+  }).catch((err) => {
+    console.error('[ADMIN BACKUP] Lỗi sao lưu Telegram sau chỉnh sửa Admin:', err.message || err);
+  });
+}
+
+async function loadPlayerForAdmin(userId) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) return null;
+  const onlinePlayer = activePlayers.get(uid);
+  if (onlinePlayer) {
+    return { player: onlinePlayer, isOnline: true };
+  }
+  const user = await db.getUserById(uid);
+  if (!user) return null;
+  const inventory = await db.getUserInventory(uid);
+  return {
+    player: {
+      ...user,
+      owned_equips: parseOwnedEquips(user.owned_equips),
+      inventory,
+    },
+    isOnline: false,
+  };
+}
+
+function broadcastOnlinePlayerAdminSync(player, message) {
+  mapEngine.markDirty(player);
+  refreshLeaderboard(true);
+  if (player.socketId) {
+    io.to(player.socketId).emit('admin_player_sync', {
+      player: serializePlayer(player),
+      message: message || 'Tiên Đế đã cập nhật dữ liệu tu sĩ của bạn!',
+    });
+  }
+}
+
 function signToken(user) {
   return jwt.sign({ id: user.id, username: user.username }, JWT_SECRET, {
     expiresIn: JWT_EXPIRES_IN,
@@ -407,6 +482,169 @@ app.post('/api/shop/buy', shopRateLimiter, authenticateHttpRequest, async (req, 
   } catch (err) {
     console.error('[SHOP] Lỗi mua trang bị:', err);
     return res.status(500).json({ ok: false, error: 'Lỗi máy chủ khi mua trang bị' });
+  }
+});
+
+// ================= BẢNG QUẢN TRỊ ADMIN (TIÊN ĐẾ LỆNH) =================
+app.get('/api/admin/users', authenticateAdminRequest, async (_req, res) => {
+  try {
+    const [dbUsers, invMap] = await Promise.all([db.getAllUsers(), db.getAllInventories()]);
+    const users = dbUsers.map((row) => {
+      const onlinePlayer = activePlayers.get(row.id);
+      if (onlinePlayer) {
+        return formatAdminUserRow(onlinePlayer, true);
+      }
+      return formatAdminUserRow(
+        {
+          ...row,
+          owned_equips: parseOwnedEquips(row.owned_equips),
+          inventory: invMap.get(row.id) || {},
+        },
+        false
+      );
+    });
+    // Đưa người chơi đang Online lên đầu danh sách để dễ tìm
+    users.sort((a, b) => Number(b.online) - Number(a.online) || b.level - a.level || a.id - b.id);
+    return res.json({ ok: true, users });
+  } catch (err) {
+    console.error('[ADMIN] Lỗi lấy danh sách users:', err);
+    return res.status(500).json({ ok: false, error: 'Lỗi máy chủ khi tải danh sách tu sĩ' });
+  }
+});
+
+app.post('/api/admin/update-inventory', authenticateAdminRequest, async (req, res) => {
+  try {
+    const { userId, action, itemId, quantity } = req.body || {};
+    const act = typeof action === 'string' ? action.trim().toLowerCase() : '';
+    const cleanItemId = typeof itemId === 'string' ? itemId.trim() : '';
+    if (!['add', 'set', 'remove'].includes(act)) {
+      return res.status(400).json({ ok: false, error: 'Hành động không hợp lệ (chỉ chấp nhận add, set, remove)' });
+    }
+
+    const isConsumable = Boolean(ITEMS[cleanItemId]);
+    const isEquip = Boolean(getEquipment(cleanItemId));
+    if (!isConsumable && !isEquip) {
+      return res.status(400).json({ ok: false, error: `Vật phẩm "${cleanItemId}" không tồn tại trong hệ thống` });
+    }
+
+    const loaded = await loadPlayerForAdmin(userId);
+    if (!loaded) {
+      return res.status(404).json({ ok: false, error: 'Không tìm thấy tài khoản người chơi' });
+    }
+    const { player, isOnline } = loaded;
+    const qty = Math.max(0, Math.floor(Number(quantity ?? (act === 'add' ? 1 : 0)) || 0));
+
+    let labelName = cleanItemId;
+    if (isConsumable) {
+      labelName = ITEMS[cleanItemId].name;
+      if (!player.inventory) player.inventory = {};
+      const cur = Math.max(0, Number(player.inventory[cleanItemId]) || 0);
+      if (act === 'add') {
+        const delta = Math.max(1, qty);
+        player.inventory[cleanItemId] = cur + delta;
+      } else if (act === 'set') {
+        if (qty <= 0) delete player.inventory[cleanItemId];
+        else player.inventory[cleanItemId] = qty;
+      } else if (act === 'remove') {
+        delete player.inventory[cleanItemId];
+      }
+    } else {
+      const equip = getEquipment(cleanItemId);
+      labelName = equip.name;
+      const owned = parseOwnedEquips(player.owned_equips);
+      if (act === 'add' || (act === 'set' && qty > 0)) {
+        if (!owned.includes(equip.id)) owned.push(equip.id);
+        player.owned_equips = owned;
+      } else {
+        player.owned_equips = owned.filter((id) => id !== equip.id);
+        let unequipped = false;
+        if (player.equipped_robe === equip.id) {
+          player.equipped_robe = null;
+          unequipped = true;
+        }
+        if (player.equipped_sword === equip.id) {
+          player.equipped_sword = null;
+          unequipped = true;
+        }
+        if (player.equipped_pet === equip.id) {
+          player.equipped_pet = null;
+          unequipped = true;
+        }
+        if (unequipped) {
+          recalcPlayerEquipmentStats(player);
+        }
+      }
+    }
+
+    player.last_online = Date.now();
+    await db.savePlayer(player);
+    player.dirty = false;
+
+    if (isOnline) {
+      broadcastOnlinePlayerAdminSync(player, `Tiên Đế vừa cập nhật vật phẩm: ${labelName}!`);
+    }
+    triggerAdminTelegramBackup();
+
+    return res.json({
+      ok: true,
+      message: `Đã cập nhật ${labelName} cho ${player.username}!`,
+      user: formatAdminUserRow(player, isOnline),
+    });
+  } catch (err) {
+    console.error('[ADMIN] Lỗi cập nhật túi đồ:', err);
+    return res.status(500).json({ ok: false, error: 'Lỗi máy chủ khi cập nhật túi đồ' });
+  }
+});
+
+app.post('/api/admin/update-player', authenticateAdminRequest, async (req, res) => {
+  try {
+    const { userId, level, linhThach } = req.body || {};
+    const loaded = await loadPlayerForAdmin(userId);
+    if (!loaded) {
+      return res.status(404).json({ ok: false, error: 'Không tìm thấy tài khoản người chơi' });
+    }
+    const { player, isOnline } = loaded;
+
+    if (level !== undefined && level !== null && level !== '') {
+      const nextLv = Math.max(1, Math.floor(Number(level)));
+      if (!Number.isFinite(nextLv) || nextLv < 1) {
+        return res.status(400).json({ ok: false, error: 'Cấp độ (level) không hợp lệ' });
+      }
+      const prevLv = Number(player.canh_gioi) || 1;
+      player.canh_gioi = nextLv;
+      const reqTuVi = getRequiredTuVi(nextLv);
+      if (player.tu_vi > reqTuVi) player.tu_vi = reqTuVi;
+      recalcPlayerEquipmentStats(player);
+      if (nextLv > prevLv) {
+        player.hp = player.max_hp;
+      }
+    }
+
+    if (linhThach !== undefined && linhThach !== null && linhThach !== '') {
+      const nextLt = Math.max(0, Math.floor(Number(linhThach)));
+      if (!Number.isFinite(nextLt) || nextLt < 0) {
+        return res.status(400).json({ ok: false, error: 'Số Linh Thạch không hợp lệ' });
+      }
+      player.linh_thach = nextLt;
+    }
+
+    player.last_online = Date.now();
+    await db.savePlayer(player);
+    player.dirty = false;
+
+    if (isOnline) {
+      broadcastOnlinePlayerAdminSync(player, 'Tiên Đế vừa điều chỉnh cảnh giới / Linh Thạch của bạn!');
+    }
+    triggerAdminTelegramBackup();
+
+    return res.json({
+      ok: true,
+      message: `Đã lưu thông số mới cho ${player.username} (Lv.${player.canh_gioi} · ${player.linh_thach.toLocaleString('en-US')} LT)!`,
+      user: formatAdminUserRow(player, isOnline),
+    });
+  } catch (err) {
+    console.error('[ADMIN] Lỗi cập nhật thông số tu sĩ:', err);
+    return res.status(500).json({ ok: false, error: 'Lỗi máy chủ khi cập nhật thông số tu sĩ' });
   }
 });
 

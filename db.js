@@ -141,6 +141,25 @@ function getUserById(id) {
   return get('SELECT * FROM users WHERE id = ?', [id]);
 }
 
+function getAllUsers() {
+  return all('SELECT * FROM users ORDER BY canh_gioi DESC, tu_vi DESC, id ASC');
+}
+
+function getAllInventories() {
+  return all('SELECT user_id, item_id, quantity FROM inventory WHERE quantity > 0').then((rows) => {
+    const byUser = new Map();
+    for (const row of rows) {
+      let inv = byUser.get(row.user_id);
+      if (!inv) {
+        inv = {};
+        byUser.set(row.user_id, inv);
+      }
+      inv[row.item_id] = row.quantity;
+    }
+    return byUser;
+  });
+}
+
 function getUserInventory(userId) {
   return all(
     'SELECT item_id, quantity FROM inventory WHERE user_id = ? AND quantity > 0',
@@ -291,6 +310,8 @@ module.exports = {
   createUser,
   getUserByUsername,
   getUserById,
+  getAllUsers,
+  getAllInventories,
   getUserInventory,
   savePlayer,
   savePlayersBatch,
