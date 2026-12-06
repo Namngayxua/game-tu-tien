@@ -43,6 +43,9 @@ const {
   WORLD_BOSS_MAX_HP,
   WORLD_BOSS_RESPAWN_MS,
   WORLD_BOSS_ATTACK_RANGE,
+  FOUR_BEASTS_ATTACK_RANGE,
+  AREA_BOSSES_CONFIG,
+  getBossTierDamageProfile,
   BOSS_TOP1_EQUIP_WEIGHTS,
   POW_MAX_ENERGY,
   POW_HIT_GAIN,
@@ -165,6 +168,20 @@ async function runTests() {
   assert.strictEqual(GRID_ROWS, 10);
   assert.strictEqual(EQUIPMENT_LIST.length, 13, 'Phải có đủ 13 trang bị (5 robe + 5 sword + 3 Thần Phẩm)');
   assert.strictEqual(SHOP_EQUIPMENT_LIST.length, 10, 'Tiên Bảo Các phải có đúng 10 trang bị mua bán');
+  assert.strictEqual(FOUR_BEASTS_ATTACK_RANGE, WORLD_BOSS_ATTACK_RANGE * 3, 'Tầm đánh Tứ Linh Boss phải đúng x3 Boss Thế Giới (840px)');
+  assert.deepStrictEqual(
+    AREA_BOSSES_CONFIG.huyet_sat_bi_canh.map((b) => [b.id, b.attackRange]),
+    [
+      ['boss_quy', FOUR_BEASTS_ATTACK_RANGE],
+      ['boss_ly', FOUR_BEASTS_ATTACK_RANGE],
+      ['boss_phuong', FOUR_BEASTS_ATTACK_RANGE],
+      ['boss_long', FOUR_BEASTS_ATTACK_RANGE],
+    ]
+  );
+  assert.deepStrictEqual(getBossTierDamageProfile(1), { multiplier: 1.0, role: 'top1', tierLabel: 'Gánh Top 1' });
+  assert.deepStrictEqual(getBossTierDamageProfile(5), { multiplier: 0.75, role: 'top2_10', tierLabel: 'Top 5 Đỡ 75%' });
+  assert.deepStrictEqual(getBossTierDamageProfile(12), { multiplier: 0.5, role: 'top11_plus', tierLabel: 'Top 12 Gánh 50%' });
+  assert.deepStrictEqual(getBossTierDamageProfile(null), { multiplier: 0.5, role: 'top11_plus', tierLabel: 'Gánh 50%' });
   assert.strictEqual(rollDivineBossEquipment(() => 0.1).id, 'than_kiem_6');
   assert.strictEqual(rollDivineBossEquipment(() => 0.5).id, 'dao_bao_6');
   assert.strictEqual(rollDivineBossEquipment(() => 0.9).id, 'pet_than_long');
@@ -256,10 +273,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.16.1, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.17.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.16.1');
+    assert.strictEqual(health.version, '1.17.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -1142,9 +1159,13 @@ async function runTests() {
       socketA.once('aoi_snapshot', r);
       socketA.emit('change_map', { map_id: 'huyet_sat_bi_canh' });
     });
-    const hsCoreBoss = huyetSnap.monsters.find((m) => m[0] === 'boss_hs_4');
-    assert.ok(hsCoreBoss, 'Huyết Sát Bí Cảnh vùng lõi phải có Boss Đại Thừa/Độ Kiếp (boss_hs_4)');
-    assert.strictEqual(hsCoreBoss[7], 260, 'boss_hs_4 phải có attackRange = 260px');
+    const hsCoreBoss = huyetSnap.monsters.find((m) => m[0] === 'boss_long');
+    assert.ok(hsCoreBoss, 'Huyết Sát Bí Cảnh vùng lõi phải có Tứ Linh Boss Thái Cổ Thần Long (boss_long)');
+    assert.strictEqual(
+      hsCoreBoss[7],
+      FOUR_BEASTS_ATTACK_RANGE,
+      `boss_long phải có attackRange x3 = ${FOUR_BEASTS_ATTACK_RANGE}px`
+    );
 
     const hsMonster = huyetSnap.monsters.find(
       (m) => !String(m[0]).startsWith('boss_') && Math.hypot(m[2] - MAP_CENTER, m[3] - MAP_CENTER) <= 355
@@ -1250,6 +1271,90 @@ async function runTests() {
     ]);
     assert.strictEqual(savedFarAdminRow.canh_gioi, 50);
     assert.strictEqual(savedFarAdminRow.linh_thach, 999999);
+
+    // 11c. Kiểm tra Tứ Linh Boss (boss_quy) tầm đánh x3 (840px), phân tầng sát thương Top 1 (100%) / Top 2 (75%) / Mới vào (50%) & Né ngoài tầm
+    // Tái sử dụng 4 tài khoản đã offline (regA, regDan, regShop, regDivine) để không vượt ngưỡng authRateLimiter 15 req/phút
+    const regQ1 = regA;
+    const regQ2 = regDan;
+    const regQ3 = regShop;
+    const regQOut = regDivine;
+    await runDb(
+      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 50000, def = 500, map_id = 'huyet_sat_bi_canh', pos_x = 4000, pos_y = 900 WHERE id = ?",
+      [regQ1.player.id]
+    );
+    await runDb(
+      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 15000, def = 500, map_id = 'huyet_sat_bi_canh', pos_x = 4000, pos_y = 950 WHERE id = ?",
+      [regQ2.player.id]
+    );
+    await runDb(
+      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 5000, def = 500, map_id = 'huyet_sat_bi_canh', pos_x = 4000, pos_y = 1000 WHERE id = ?",
+      [regQ3.player.id]
+    );
+    await runDb(
+      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 5000, def = 500, map_id = 'huyet_sat_bi_canh', pos_x = 4000, pos_y = 1720 WHERE id = ?",
+      [regQOut.player.id]
+    );
+    const { socket: sQ1 } = await connectSocket(regQ1.token);
+    const { socket: sQ2 } = await connectSocket(regQ2.token);
+    const { socket: sQ3 } = await connectSocket(regQ3.token);
+    const { socket: sQOut } = await connectSocket(regQOut.token);
+    sockets.push(sQ1, sQ2, sQ3, sQOut);
+
+    // Top1 gây nhiều dame hơn Top2 lên boss_quy (tại 4000, 700), còn Q3 chưa đánh (mới vào) và QOut đứng cách 1020px (> 840px)
+    const rQ1 = await new Promise((r) =>
+      sQ1.emit('cast_skill', { skillId: 1, targetType: 'monster', targetId: 'boss_quy' }, r)
+    );
+    assert.strictEqual(rQ1.ok, true, `sQ1 đánh boss_quy thất bại: ${rQ1.error}`);
+    const rQ2 = await new Promise((r) =>
+      sQ2.emit('cast_skill', { skillId: 1, targetType: 'monster', targetId: 'boss_quy' }, r)
+    );
+    assert.strictEqual(rQ2.ok, true, `sQ2 đánh boss_quy thất bại: ${rQ2.error}`);
+
+    const quyVfxPromise = new Promise((resolve, reject) => {
+      const tmr = setTimeout(() => reject(new Error('Timeout chờ boss_attack_vfx của boss_quy')), 8000);
+      function onVfx(pkt) {
+        if (pkt?.bossId === 'boss_quy') {
+          clearTimeout(tmr);
+          sQ1.off('boss_attack_vfx', onVfx);
+          resolve(pkt);
+        }
+      }
+      sQ1.on('boss_attack_vfx', onVfx);
+    });
+    const quyHudPromise = new Promise((resolve, reject) => {
+      const tmr = setTimeout(() => reject(new Error('Timeout chờ area_boss_update của boss_quy')), 8000);
+      function onHud(pkt) {
+        if (pkt?.boss?.id === 'boss_quy' && pkt.topDamagers.length >= 2) {
+          clearTimeout(tmr);
+          sQ1.off('area_boss_update', onHud);
+          resolve(pkt);
+        }
+      }
+      sQ1.on('area_boss_update', onHud);
+    });
+
+    const [quyVfx, quyHud] = await Promise.all([quyVfxPromise, quyHudPromise]);
+    assert.strictEqual(quyVfx.attackRange, FOUR_BEASTS_ATTACK_RANGE, 'Tầm đánh boss_quy phải đúng 840px (x3)');
+    assert.strictEqual(quyHud.boss.isFourBeast, true);
+    assert.strictEqual(quyHud.topDamagers[0].id, regQ1.player.id);
+    assert.strictEqual(quyHud.topDamagers[0].tierPct, 100);
+    assert.strictEqual(quyHud.topDamagers[1].id, regQ2.player.id);
+    assert.strictEqual(quyHud.topDamagers[1].tierPct, 75);
+
+    const hitQ1 = quyVfx.hits.find((h) => h.targetId === regQ1.player.id);
+    const hitQ2 = quyVfx.hits.find((h) => h.targetId === regQ2.player.id);
+    const hitQ3 = quyVfx.hits.find((h) => h.targetId === regQ3.player.id);
+    const hitQOut = quyVfx.hits.find((h) => h.targetId === regQOut.player.id);
+    assert.ok(hitQ1 && hitQ1.multiplier === 1 && hitQ1.tierLabel === 'Gánh Top 1', 'Top 1 phải chịu 100% dame');
+    assert.ok(hitQ2 && hitQ2.multiplier === 0.75 && hitQ2.tierLabel === 'Top 2 Đỡ 75%', 'Top 2 phải chịu 75% dame');
+    assert.ok(hitQ3 && hitQ3.multiplier === 0.5 && hitQ3.tierLabel === 'Gánh 50%', 'Người mới vào phải chịu 50% dame');
+    assert.strictEqual(hitQOut, undefined, 'Người đứng ngoài vòng 840px tuyệt đối không bị sát thương');
+
+    sQ1.disconnect();
+    sQ2.disconnect();
+    sQ3.disconnect();
+    sQOut.disconnect();
+    await sleep(200);
 
     // 12. Kiểm tra Socket rate-limit (chống spam world_chat liên tiếp trong < 1s)
     const chat1 = await new Promise((r) => socketFar.emit('world_chat', { message: 'Tin 1' }, r));

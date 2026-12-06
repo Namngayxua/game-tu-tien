@@ -35,10 +35,27 @@ const MONSTER_ATTACK_RANGE = 120;
 const WORLD_BOSS_RESPAWN_MS = 60_000; // Hồi sinh sau 60 giây
 const WORLD_BOSS_SYNC_MS = 1000; // Đồng bộ HP Boss & Top 5 sát thương mỗi giây
 const WORLD_BOSS_ATTACK_RANGE = 280;
+const FOUR_BEASTS_ATTACK_RANGE = WORLD_BOSS_ATTACK_RANGE * 3; // Tầm đánh cực đại x3 (840px) cho Tứ Linh Boss
 const WORLD_BOSS_AOE_RADIUS = WORLD_BOSS_ATTACK_RANGE;
 const WORLD_BOSS_ATTACK_INTERVAL_MS = 2500; // Đòn Boss mỗi 2.5 giây
+const BOSS_TELEGRAPH_LEAD_MS = 700; // Cảnh báo vòng tròn đỏ gắt co bóp 0.7s trước khi Boss ra chiêu
 const WORLD_BOSS_MAX_HP = 10_000_000;
 const WORLD_BOSS_TOP_REWARD_LIMIT = 100;
+
+// Phân tầng gánh sát thương theo Xếp Hạng Dame: Top 1 = 100%, Top 2-10 = 75%, Top 11+ / mới vào = 50%
+function getBossTierDamageProfile(dameRank) {
+  if (dameRank === 1) {
+    return { multiplier: 1.0, role: 'top1', tierLabel: 'Gánh Top 1' };
+  }
+  if (dameRank >= 2 && dameRank <= 10) {
+    return { multiplier: 0.75, role: 'top2_10', tierLabel: `Top ${dameRank} Đỡ 75%` };
+  }
+  return {
+    multiplier: 0.5,
+    role: 'top11_plus',
+    tierLabel: dameRank && dameRank > 10 ? `Top ${dameRank} Gánh 50%` : 'Gánh 50%',
+  };
+}
 
 // Bảng tỷ lệ rớt trang bị độc quyền cho Top 1 hạ Boss Thế Giới (tổng đúng 100%)
 const BOSS_TOP1_EQUIP_WEIGHTS = Object.freeze([
@@ -107,115 +124,128 @@ function rollDivineBossEquipment(rng = Math.random) {
   return EQUIPMENTS[DIVINE_BOSS_EQUIP_IDS[idx]];
 }
 
-// 4 Boss Đại Yêu trấn giữ 4 khu vực từ Hóa Thần (Lv.37) đến Đại Thừa/Độ Kiếp (Lv.81) tại Huyết Sát Bí Cảnh
+// 4 Tứ Linh Boss Thần Thú trấn giữ 4 khu vực từ Hóa Thần (Lv.37) đến Đại Thừa/Độ Kiếp (Lv.81) tại Huyết Sát Bí Cảnh
+// Tầm đánh cực đại x3 Boss Thế Giới (840px) kèm hiệu ứng hệ riêng & cơ chế gánh sát thương phân tầng Top Dame
 const AREA_BOSSES_CONFIG = Object.freeze({
   huyet_sat_bi_canh: Object.freeze([
     Object.freeze({
-      id: 'boss_hs_1',
+      id: 'boss_quy',
+      bossStyle: 'quy',
+      isFourBeast: true,
       zone: 1,
       zoneLabel: 'Hóa Thần',
       level: 45,
-      name: '[BOSS] U Minh Huyết Xà Vương',
+      name: '[BOSS] Huyền Vũ Bảo Quy',
+      subtitle: 'Quy - Siêu Thủ (DEF x4)',
       x: 4000,
       y: 700,
-      maxHp: 350_000,
-      atk: 2500,
-      def: 75,
-      speed: 130,
-      attackRange: 200,
-      aggroRadius: 520,
-      leashRadius: 460,
-      respawnMs: 45_000,
-      baseRewardLT: 12_000,
-      tuViGain: 4500,
+      maxHp: 10_000_000,
+      atk: 6500,
+      def: 600,
+      speed: 120,
+      attackRange: FOUR_BEASTS_ATTACK_RANGE,
+      aggroRadius: 960,
+      leashRadius: 640,
+      respawnMs: 50_000,
+      baseRewardLT: 28_000,
+      tuViGain: 6000,
       equipPool: Object.freeze([
-        { id: 'robe_1', weight: 10 },
-        { id: 'sword_1', weight: 10 },
-        { id: 'robe_2', weight: 22.5 },
-        { id: 'sword_2', weight: 22.5 },
-        { id: 'robe_3', weight: 17.5 },
-        { id: 'sword_3', weight: 17.5 },
+        { id: 'robe_2', weight: 20 },
+        { id: 'sword_2', weight: 20 },
+        { id: 'robe_3', weight: 22.5 },
+        { id: 'sword_3', weight: 22.5 },
+        { id: 'robe_4', weight: 7.5 },
+        { id: 'sword_4', weight: 7.5 },
       ]),
     }),
     Object.freeze({
-      id: 'boss_hs_2',
+      id: 'boss_ly',
+      bossStyle: 'ly',
+      isFourBeast: true,
       zone: 2,
       zoneLabel: 'Luyện Hư',
       level: 54,
-      name: '[BOSS] Huyền Thiết Ma Hùng Tôn',
+      name: '[BOSS] Hỏa Lân Đế Ly',
+      subtitle: 'Ly - Siêu Công (ATK x4)',
       x: 6350,
       y: 4000,
-      maxHp: 1_200_000,
-      atk: 4200,
-      def: 105,
-      speed: 132,
-      attackRange: 220,
-      aggroRadius: 540,
-      leashRadius: 460,
-      respawnMs: 50_000,
-      baseRewardLT: 22_000,
-      tuViGain: 7500,
+      maxHp: 10_000_000,
+      atk: 20_000,
+      def: 150,
+      speed: 138,
+      attackRange: FOUR_BEASTS_ATTACK_RANGE,
+      aggroRadius: 960,
+      leashRadius: 640,
+      respawnMs: 55_000,
+      baseRewardLT: 36_000,
+      tuViGain: 8500,
       equipPool: Object.freeze([
-        { id: 'robe_2', weight: 15 },
-        { id: 'sword_2', weight: 15 },
+        { id: 'robe_2', weight: 12.5 },
+        { id: 'sword_2', weight: 12.5 },
         { id: 'robe_3', weight: 22.5 },
         { id: 'sword_3', weight: 22.5 },
-        { id: 'robe_4', weight: 12.5 },
-        { id: 'sword_4', weight: 12.5 },
+        { id: 'robe_4', weight: 15 },
+        { id: 'sword_4', weight: 15 },
       ]),
     }),
     Object.freeze({
-      id: 'boss_hs_3',
+      id: 'boss_phuong',
+      bossStyle: 'phuong',
+      isFourBeast: true,
       zone: 3,
       zoneLabel: 'Hợp Thể',
       level: 63,
-      name: '[BOSS] Xích Viêm Hỏa Kỳ Lân',
+      name: '[BOSS] Chu Tước Thần Phượng',
+      subtitle: 'Phượng - Siêu Máu (HP x4)',
       x: 4000,
       y: 5400,
-      maxHp: 3_500_000,
-      atk: 6500,
-      def: 135,
-      speed: 138,
-      attackRange: 240,
-      aggroRadius: 560,
-      leashRadius: 460,
-      respawnMs: 55_000,
-      baseRewardLT: 35_000,
-      tuViGain: 11000,
+      maxHp: 40_000_000,
+      atk: 9500,
+      def: 150,
+      speed: 142,
+      attackRange: FOUR_BEASTS_ATTACK_RANGE,
+      aggroRadius: 980,
+      leashRadius: 640,
+      respawnMs: 60_000,
+      baseRewardLT: 45_000,
+      tuViGain: 12000,
       equipPool: Object.freeze([
-        { id: 'robe_3', weight: 22.5 },
-        { id: 'sword_3', weight: 22.5 },
-        { id: 'robe_4', weight: 20 },
-        { id: 'sword_4', weight: 20 },
+        { id: 'robe_3', weight: 20 },
+        { id: 'sword_3', weight: 20 },
+        { id: 'robe_4', weight: 22.5 },
+        { id: 'sword_4', weight: 22.5 },
         { id: 'robe_5', weight: 7.5 },
         { id: 'sword_5', weight: 7.5 },
       ]),
     }),
     Object.freeze({
-      id: 'boss_hs_4',
+      id: 'boss_long',
+      bossStyle: 'long',
+      isFourBeast: true,
       zone: 4,
       zoneLabel: 'Đại Thừa / Độ Kiếp',
       level: 81,
-      name: '[BOSS] Cửu Thiên Ma Long Đế',
-      x: 3380,
-      y: 4000,
-      maxHp: 7_500_000,
-      atk: 8500,
-      def: 165,
-      speed: 142,
-      attackRange: 260,
-      aggroRadius: 580,
-      leashRadius: 440,
-      respawnMs: 60_000,
-      baseRewardLT: 45_000,
-      tuViGain: 14000,
+      name: '[BOSS] Thái Cổ Thần Long',
+      subtitle: 'Long - Thần Thoại (All x3)',
+      x: 3250,
+      y: 3250,
+      maxHp: 30_000_000,
+      atk: 16_000,
+      def: 450,
+      speed: 146,
+      attackRange: FOUR_BEASTS_ATTACK_RANGE,
+      aggroRadius: 960,
+      leashRadius: 640,
+      respawnMs: 65_000,
+      baseRewardLT: 60_000,
+      tuViGain: 16000,
       equipPool: Object.freeze([
-        { id: 'robe_3', weight: 12.5 },
-        { id: 'sword_3', weight: 12.5 },
+        { id: 'robe_3', weight: 10 },
+        { id: 'sword_3', weight: 10 },
         { id: 'robe_4', weight: 25 },
         { id: 'sword_4', weight: 25 },
-        { id: 'robe_5', weight: 12.5 },
-        { id: 'sword_5', weight: 12.5 },
+        { id: 'robe_5', weight: 15 },
+        { id: 'sword_5', weight: 15 },
       ]),
     }),
   ]),
@@ -810,6 +840,9 @@ function createMapEngine(io, options = {}) {
         const { index: cellIndex } = getCellCoordsForMap(inst, def.x, def.y);
         const areaBoss = {
           id: def.id,
+          bossStyle: def.bossStyle || null,
+          isFourBeast: Boolean(def.isFourBeast),
+          subtitle: def.subtitle || '',
           mapId: mapMeta.id,
           zone: def.zone,
           zoneLabel: def.zoneLabel,
@@ -846,6 +879,7 @@ function createMapEngine(io, options = {}) {
           aggroTargetId: null,
           nextPatrolAt: now + 3000,
           lastAttackAt: 0,
+          telegraphedForAt: 0,
           respawnAt: 0,
           cellIndex,
           aoiDirty: false,
@@ -998,40 +1032,43 @@ function createMapEngine(io, options = {}) {
     }
   }
 
-  function getWorldBossPayload(mapInstance, now) {
-    if (!mapInstance || !mapInstance.meta.isBossMap || !mapInstance.bossId) return null;
-    const boss = mapInstance.monsters.get(mapInstance.bossId);
+  function buildBossHudPayload(boss, now, fallbackLastTop = []) {
     if (!boss) return null;
-
-    let totalDamage = 0;
-    const entries = [];
-    if (mapInstance.bossDamageMap && mapInstance.bossDamageMap.size > 0) {
-      for (const e of mapInstance.bossDamageMap.values()) {
-        if (e.damage > 0) {
-          totalDamage += e.damage;
-          entries.push(e);
-        }
-      }
+    const dmgMap = boss.damageMap;
+    const entries = dmgMap ? [...dmgMap.values()].filter((e) => e.damage > 0) : [];
+    entries.sort((a, b) => b.damage - a.damage || a.id - b.id);
+    const totalDamage = entries.reduce((sum, e) => sum + e.damage, 0);
+    const ranksMap = {};
+    for (let i = 0; i < entries.length; i++) {
+      ranksMap[entries[i].id] = i + 1;
     }
-    entries.sort((a, b) => b.damage - a.damage);
 
     const topDamagers =
       entries.length > 0
-        ? entries.slice(0, 5).map((e, idx) => ({
-            rank: idx + 1,
-            id: e.id,
-            username: e.username,
-            damage: e.damage,
-            percent: totalDamage > 0 ? Number(((e.damage / totalDamage) * 100).toFixed(2)) : 0,
-          }))
+        ? entries.slice(0, 12).map((e, idx) => {
+            const rank = idx + 1;
+            const tier = getBossTierDamageProfile(rank);
+            return {
+              rank,
+              id: e.id,
+              username: e.username,
+              damage: e.damage,
+              percent: totalDamage > 0 ? Number(((e.damage / totalDamage) * 100).toFixed(2)) : 0,
+              tierPct: Math.round(tier.multiplier * 100),
+            };
+          })
         : boss.state === 'dead'
-          ? mapInstance.lastTopDamagers
+          ? fallbackLastTop
           : [];
 
     return {
       boss: {
         id: boss.id,
         name: boss.name,
+        subtitle: boss.subtitle || '',
+        bossStyle: boss.bossStyle || (boss.isWorldBoss ? 'world' : 'area'),
+        isWorldBoss: Boolean(boss.isWorldBoss),
+        isFourBeast: Boolean(boss.isFourBeast),
         hp: boss.hp,
         maxHp: boss.maxHp,
         alive: boss.state !== 'dead',
@@ -1042,8 +1079,15 @@ function createMapEngine(io, options = {}) {
       },
       totalDamage,
       topDamagers,
+      ranksMap,
       timestamp: now,
     };
+  }
+
+  function getWorldBossPayload(mapInstance, now) {
+    if (!mapInstance || !mapInstance.meta.isBossMap || !mapInstance.bossId) return null;
+    const boss = mapInstance.monsters.get(mapInstance.bossId);
+    return buildBossHudPayload(boss, now, mapInstance.lastTopDamagers || []);
   }
 
   function broadcastWorldBossState(mapInstance, now, singleSocketId = null) {
@@ -1055,6 +1099,45 @@ function createMapEngine(io, options = {}) {
     }
     for (const p of mapInstance.players) {
       io.to(p.socketId).emit('world_boss_update', payload);
+    }
+  }
+
+  function broadcastAreaBossStates(mapInstance, now) {
+    if (!mapInstance || mapInstance.meta.isBossMap || mapInstance.players.size === 0) return;
+    const areaBosses = [];
+    for (const m of mapInstance.monsters.values()) {
+      if (m.isBoss && !m.isWorldBoss) areaBosses.push(m);
+    }
+    if (areaBosses.length === 0) return;
+
+    const payloadCache = new Map();
+    for (const p of mapInstance.players) {
+      if (!p.socketId) continue;
+      let nearest = null;
+      let bestDist = Infinity;
+      for (const b of areaBosses) {
+        const d = Math.hypot(p.pos_x - b.x, p.pos_y - b.y);
+        const engageRadius = (b.attackRange || FOUR_BEASTS_ATTACK_RANGE) + 460;
+        const hasDmg = Boolean(b.damageMap && b.damageMap.has(p.id));
+        if ((d <= engageRadius || (hasDmg && d <= 1650)) && d < bestDist) {
+          bestDist = d;
+          nearest = b;
+        }
+      }
+      if (!nearest) {
+        if (p._lastAreaBossHudId) {
+          p._lastAreaBossHudId = null;
+          io.to(p.socketId).emit('area_boss_update', null);
+        }
+        continue;
+      }
+      p._lastAreaBossHudId = nearest.id;
+      let payload = payloadCache.get(nearest.id);
+      if (!payload) {
+        payload = buildBossHudPayload(nearest, now);
+        payloadCache.set(nearest.id, payload);
+      }
+      io.to(p.socketId).emit('area_boss_update', payload);
     }
   }
 
@@ -2330,29 +2413,91 @@ function createMapEngine(io, options = {}) {
             }
           }
 
-          if (now - m.lastAttackAt >= WORLD_BOSS_ATTACK_INTERVAL_MS) {
-            const atkRange = m.attackRange || WORLD_BOSS_ATTACK_RANGE;
-            // CHỈ lấy các mục tiêu đang đứng TRONG vòng tầm đánh (dist <= atkRange)
-            const inRangePlayers = aliveCandidates.filter(
+          const atkRange = m.attackRange || WORLD_BOSS_ATTACK_RANGE;
+          const timeSinceLastAtk = now - m.lastAttackAt;
+
+          // Cảnh báo vòng tròn đỏ gắt co bóp 0.7s trước khi Boss ra chiêu diện rộng
+          if (
+            m.lastAttackAt > 0 &&
+            timeSinceLastAtk >= WORLD_BOSS_ATTACK_INTERVAL_MS - BOSS_TELEGRAPH_LEAD_MS &&
+            timeSinceLastAtk < WORLD_BOSS_ATTACK_INTERVAL_MS &&
+            m.telegraphedForAt !== m.lastAttackAt
+          ) {
+            const hasAnyInRange = aliveCandidates.some(
               (p) => Math.hypot(p.pos_x - m.x, p.pos_y - m.y) <= atkRange
             );
+            if (hasAnyInRange) {
+              m.telegraphedForAt = m.lastAttackAt;
+              const telegraphPacket = {
+                bossId: m.id,
+                bossStyle: m.bossStyle || (m.isWorldBoss ? 'world' : 'area'),
+                bossX: Math.round(m.x),
+                bossY: Math.round(m.y),
+                attackRange: atkRange,
+                strikeAt: m.lastAttackAt + WORLD_BOSS_ATTACK_INTERVAL_MS,
+              };
+              if (m.isWorldBoss) {
+                for (const p of mapInstance.players) {
+                  io.to(p.socketId).emit('boss_telegraph', telegraphPacket);
+                }
+              } else {
+                emitToAOIAtCell(mapInstance, m.cellIndex, 'boss_telegraph', telegraphPacket);
+              }
+            }
+          }
+
+          if (timeSinceLastAtk >= WORLD_BOSS_ATTACK_INTERVAL_MS) {
+            // Quét toàn bộ người chơi tham chiến: ngoài vòng an toàn (Né), trong vòng chịu sát thương phân tầng Top Dame
+            const inRangePlayers = [];
+            const dodged = [];
+            for (const p of aliveCandidates) {
+              const distP = Math.hypot(p.pos_x - m.x, p.pos_y - m.y);
+              if (distP <= atkRange) {
+                inRangePlayers.push(p);
+              } else if (
+                (m.damageMap && m.damageMap.has(p.id)) ||
+                distP <= atkRange + 380
+              ) {
+                dodged.push({
+                  targetId: p.id,
+                  x: Math.round(p.pos_x),
+                  y: Math.round(p.pos_y),
+                  label: 'Né - Ngoài tầm',
+                });
+              }
+            }
 
             if (inRangePlayers.length > 0) {
               m.lastAttackAt = now;
+              // Xếp hạng sát thương toàn bộ người chơi đã gây dame lên Boss
+              const dmgSorted = m.damageMap
+                ? [...m.damageMap.values()].filter((e) => e.damage > 0)
+                : [];
+              dmgSorted.sort((a, b) => b.damage - a.damage || a.id - b.id);
+              const rankByUserId = new Map();
+              for (let r = 0; r < dmgSorted.length; r++) {
+                rankByUserId.set(dmgSorted[r].id, r + 1);
+              }
+
               const primaryTarget = inRangePlayers[0];
               const hits = [];
 
               for (let idx = 0; idx < inRangePlayers.length; idx++) {
                 const p = inRangePlayers[idx];
-                const isPrimary = p.id === primaryTarget.id;
+                // Boss Tứ Linh: xếp hạng theo tổng dame toàn trận (Top 1=100%, Top 2-10=75%, Top 11+=50%)
+                // Boss Thế Giới: xếp hạng trên người đứng trong vòng (đảm bảo khi Top 1 ra ngoài, người kế tiếp gánh 100%)
+                const dameRank = m.isFourBeast ? (rankByUserId.get(p.id) || null) : idx + 1;
+                const tier = getBossTierDamageProfile(dameRank);
                 const rawFull = calcBossDamage(m.atk, p.def, 1.05);
-                const rawFinal = isPrimary ? rawFull : Math.max(1, Math.round(rawFull * 0.5));
+                const rawFinal = Math.max(1, Math.round(rawFull * tier.multiplier));
                 const res = applyDamageToPlayer(p, rawFinal, m.name, now);
                 hits.push({
                   targetType: 'player',
                   targetId: p.id,
-                  role: isPrimary ? 'top1' : 'aoe',
-                  multiplier: isPrimary ? 1 : 0.5,
+                  rank: dameRank,
+                  role: tier.role,
+                  multiplier: tier.multiplier,
+                  tierLabel: tier.tierLabel,
                   x: Math.round(p.pos_x),
                   y: Math.round(p.pos_y),
                   damage: res.damage,
@@ -2363,6 +2508,7 @@ function createMapEngine(io, options = {}) {
 
               const vfxPacket = {
                 bossId: m.id,
+                bossStyle: m.bossStyle || (m.isWorldBoss ? 'world' : 'area'),
                 bossName: m.name,
                 bossX: Math.round(m.x),
                 bossY: Math.round(m.y),
@@ -2372,6 +2518,7 @@ function createMapEngine(io, options = {}) {
                 top1X: Math.round(primaryTarget.pos_x),
                 top1Y: Math.round(primaryTarget.pos_y),
                 hits,
+                dodged,
                 timestamp: now,
               };
 
@@ -2792,14 +2939,17 @@ function createMapEngine(io, options = {}) {
             stepGroundItems(mapInstance, now);
           }
 
-          // Đồng bộ thanh máu Boss Thế Giới và Top 5 sát thương mỗi giây cho toàn bộ người chơi trong tầng Boss
+          // Đồng bộ thanh máu Boss & BXH Dame mỗi giây (Boss Thế Giới + 4 Tứ Linh Boss Huyết Sát)
           if (
-            mapInstance.meta.isBossMap &&
             mapInstance.players.size > 0 &&
             now - mapInstance.lastBossBroadcastAt >= WORLD_BOSS_SYNC_MS
           ) {
             mapInstance.lastBossBroadcastAt = now;
-            broadcastWorldBossState(mapInstance, now);
+            if (mapInstance.meta.isBossMap) {
+              broadcastWorldBossState(mapInstance, now);
+            } else {
+              broadcastAreaBossStates(mapInstance, now);
+            }
           }
         } catch (mapErr) {
           console.error(`[PHYSICS] Lỗi trên bản đồ ${mapInstance.meta.id}:`, mapErr);
@@ -2906,8 +3056,10 @@ module.exports = {
   WORLD_BOSS_RESPAWN_MS,
   WORLD_BOSS_MAX_HP,
   WORLD_BOSS_ATTACK_RANGE,
+  FOUR_BEASTS_ATTACK_RANGE,
   WORLD_BOSS_AOE_RADIUS,
   WORLD_BOSS_ATTACK_INTERVAL_MS,
+  getBossTierDamageProfile,
   BOSS_TOP1_EQUIP_WEIGHTS,
   POW_MAX_ENERGY,
   POW_HIT_GAIN,
