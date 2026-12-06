@@ -152,8 +152,10 @@ async function runTests() {
   assert.strictEqual(Object.keys(MAPS).length, 4);
   assert.strictEqual(MAP_WIDTH, 8000);
   assert.strictEqual(MAP_HEIGHT, 8000);
-  assert.strictEqual(BOSS_MAP_WIDTH, 4000);
-  assert.strictEqual(BOSS_MAP_HEIGHT, 4000);
+  assert.strictEqual(BOSS_MAP_WIDTH, 3400);
+  assert.strictEqual(BOSS_MAP_HEIGHT, 3400);
+  assert.strictEqual(MAPS.tang_boss_the_gioi.spawnX, 1700);
+  assert.strictEqual(MAPS.tang_boss_the_gioi.spawnY, 2050);
   assert.strictEqual(MAPS.tang_boss_the_gioi.allowPk, false);
   assert.strictEqual(MAP_ZONES.van_thu_son.length, 4);
   assert.strictEqual(MAP_ZONES.huyet_sat_bi_canh.length, 4);
@@ -174,12 +176,21 @@ async function runTests() {
   assert.strictEqual(SHOP_EQUIPMENT_LIST.length, 10, 'Tiên Bảo Các phải có đúng 10 trang bị mua bán');
   assert.strictEqual(FOUR_BEASTS_ATTACK_RANGE, WORLD_BOSS_ATTACK_RANGE * 3, 'Tầm đánh Tứ Linh Boss phải đúng x3 Boss Thế Giới (840px)');
   assert.deepStrictEqual(
+    AREA_BOSSES_CONFIG.tang_boss_the_gioi.map((b) => [b.id, b.x, b.y, b.attackRange]),
+    [
+      ['boss_quy', 580, 580, FOUR_BEASTS_ATTACK_RANGE],
+      ['boss_ly', 2820, 580, FOUR_BEASTS_ATTACK_RANGE],
+      ['boss_phuong', 580, 2820, FOUR_BEASTS_ATTACK_RANGE],
+      ['boss_long', 2820, 2820, FOUR_BEASTS_ATTACK_RANGE],
+    ]
+  );
+  assert.deepStrictEqual(
     AREA_BOSSES_CONFIG.huyet_sat_bi_canh.map((b) => [b.id, b.attackRange]),
     [
-      ['boss_quy', FOUR_BEASTS_ATTACK_RANGE],
-      ['boss_ly', FOUR_BEASTS_ATTACK_RANGE],
-      ['boss_phuong', FOUR_BEASTS_ATTACK_RANGE],
-      ['boss_long', FOUR_BEASTS_ATTACK_RANGE],
+      ['boss_hs_1', 200],
+      ['boss_hs_2', 220],
+      ['boss_hs_3', 240],
+      ['boss_hs_4', 260],
     ]
   );
   assert.deepStrictEqual(getBossTierDamageProfile(1), { multiplier: 1.0, role: 'top1', tierLabel: 'Gánh Top 1' });
@@ -277,10 +288,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.19.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.20.0, đúng 169 Yêu Thú (80x2 + 4 Boss Huyết Sát + 1 Boss TG + 4 Tứ Linh Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.19.0');
+    assert.strictEqual(health.version, '1.20.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -288,8 +299,8 @@ async function runTests() {
     assert.ok(webHomeHtml.toLowerCase().includes('<html'), 'Trang chủ phải trả về HTML hợp lệ');
     assert.strictEqual(
       health.world.monsters,
-      165,
-      'Phải sinh đủ 80 Yêu Thú mỗi map chiến đấu + 4 Boss khu vực Hóa Thần+ + 1 Siêu Boss Thế Giới (165)'
+      169,
+      'Phải sinh đủ 80x2 quái thường + 4 Boss Huyết Sát + 1 Boss Thế Giới + 4 Tứ Linh Boss (169)'
     );
     assert.strictEqual(health.world.herbs, 100, 'Phải sinh đủ 50 bụi Linh Thảo mỗi map chiến đấu (100)');
     assert.strictEqual(health.worldBoss.boss.maxHp, WORLD_BOSS_MAX_HP);
@@ -642,8 +653,10 @@ async function runTests() {
       socketA.emit('change_map', { map_id: 'tang_boss_the_gioi' }, r)
     );
     assert.strictEqual(enterBossA.ok, true);
-    assert.strictEqual(enterBossA.map.width, 4000);
-    assert.strictEqual(enterBossA.map.height, 4000);
+    assert.strictEqual(enterBossA.map.width, 3400);
+    assert.strictEqual(enterBossA.map.height, 3400);
+    assert.strictEqual(enterBossA.pos_x, 1700);
+    assert.strictEqual(enterBossA.pos_y, 2050);
     const bossState0 = await bossInitUpdateA;
     assert.strictEqual(bossState0.boss.maxHp, WORLD_BOSS_MAX_HP);
     assert.strictEqual(bossState0.boss.name, '[BOSS] Thái Cổ Hỗn Độn Ma Long');
@@ -660,21 +673,25 @@ async function runTests() {
 
     await new Promise((r) => socketBoss.emit('change_map', { map_id: 'tang_boss_the_gioi' }, r));
     await new Promise((r) => socketBossSafe.emit('change_map', { map_id: 'tang_boss_the_gioi' }, r));
-    await sleep(250);
+    await sleep(200);
 
-    // Kiểm tra CẤM PK trong tầng Boss Thế Giới
+    // Kiểm tra CẤM PK trong tầng Boss Thế Giới khi chưa bật pkMode
     const noPkInBoss = await new Promise((r) =>
       socketA.emit('cast_skill', { skillId: 1, targetType: 'player', targetId: regBossKiller.player.id }, r)
     );
-    assert.strictEqual(noPkInBoss.ok, false, 'Tầng Boss Thế Giới phải cấm PK lẫn nhau');
+    assert.strictEqual(noPkInBoss.ok, false, 'Tầng Boss Thế Giới phải cấm PK khi chưa bật chế độ Đồ Sát');
 
-    // HanLap tiến lại TRONG vòng 280px của Boss, BossSafe đánh 1 đòn rồi đi ra NGOÀI vòng 280px (miễn nhiễm)
-    await new Promise((r) => socketA.emit('move_to', { x: 2000, y: 2150 }, r));
+    // Di chuyển 3 người chơi từ điểm hồi sinh an toàn (1700, 2050) tiến vào tầm giao chiến quanh Boss trung tâm (1700, 1550)
+    await new Promise((r) => socketA.emit('move_to', { x: 1700, y: 1730 }, r));
+    await new Promise((r) => socketBoss.emit('move_to', { x: 1700, y: 1850 }, r));
+    await new Promise((r) => socketBossSafe.emit('move_to', { x: 1700, y: 1860 }, r));
+    await sleep(1500);
+
     const safeHitBoss = await new Promise((r) =>
       socketBossSafe.emit('cast_skill', { skillId: 1, targetType: 'monster', targetId: 'boss_world_1' }, r)
     );
     assert.strictEqual(safeHitBoss.ok, true, 'BossSafe đánh Boss 1 đòn để ghi nhận trên bossDamageMap');
-    await new Promise((r) => socketBossSafe.emit('move_to', { x: 2000, y: 3600 }, r));
+    await new Promise((r) => socketBossSafe.emit('move_to', { x: 1700, y: 2500 }, r));
 
     // HanLap đánh Boss 1 chiêu để có tên trên bossDamageMap (hạng 2)
     await sleep(850);
@@ -690,10 +707,10 @@ async function runTests() {
     );
     assert.strictEqual(hitBossQ.ok, true);
     assert.strictEqual(hitBossQ.pow_energy, POW_HIT_GAIN, 'Đánh trúng Boss phải cộng +6 Nộ');
-    await new Promise((r) => socketBoss.emit('move_to', { x: 2000, y: 3100 }, r));
+    await new Promise((r) => socketBoss.emit('move_to', { x: 1700, y: 2400 }, r));
 
-    // Chờ đủ để ThienTon & BossSafe ra ngoài vòng 280px và Boss tung đòn boss_attack_vfx vào người đang đứng trong vòng (HanLap)
-    await sleep(1600);
+    // Chờ đủ để ThienTon & BossSafe ra ngoài vòng 280px (kể cả khi Boss chạy tới giới hạn leash y=1910) và Boss tung đòn vào HanLap
+    await sleep(2200);
     const bossVfxEvt = await new Promise((r) => socketA.once('boss_attack_vfx', r));
     assert.strictEqual(bossVfxEvt.attackRange, 280);
     assert.strictEqual(
@@ -719,8 +736,8 @@ async function runTests() {
     );
     assert.strictEqual(safeHit, undefined, 'Người đứng ngoài vòng 280px phải miễn nhiễm hoàn toàn');
 
-    // Cho HanLap lùi ra ngoài vòng 280px (y=2320, vẫn trong tầm Ngự Kiếm 360px) để tích Nộ an toàn không bị Boss giết
-    await new Promise((r) => socketA.emit('move_to', { x: 2000, y: 2320 }, r));
+    // Cho HanLap lùi ra ngoài vòng 280px (y=1890, vẫn trong tầm Ngự Kiếm 360px) để tích Nộ an toàn không bị Boss giết
+    await new Promise((r) => socketA.emit('move_to', { x: 1700, y: 1890 }, r));
 
     // Cho BossSafe thoát game TRƯỚC KHI Boss chết để kiểm chứng cộng thưởng offline thẳng vào SQLite
     socketBossSafe.disconnect();
@@ -734,7 +751,7 @@ async function runTests() {
     assert.strictEqual(bossUpdateTick.topDamagers[1].username, 'HanLap', 'HanLap phải hạng 2 sát thương');
 
     // Kéo ThienTon quay lại tầm đánh Boss để chuẩn bị dứt điểm sau khi HanLap test Pow
-    await new Promise((r) => socketBoss.emit('move_to', { x: 2000, y: 2220 }, r));
+    await new Promise((r) => socketBoss.emit('move_to', { x: 1700, y: 1820 }, r));
 
     // Kiểm tra tích đủ 100 điểm Nộ (HanLap chuyển tạm về Vạn Thú Sơn dùng kỹ năng 1 + 2 hoặc đánh tiếp cho đủ 100)
     // Dùng ThienTon? ThienTon có ATK=2.5M sẽ giết Boss trong 3 hit thường; ta cho HanLap (ATK=6500) tích đủ 100 Nộ trên Boss (cần tối đa ~14 hit) hoặc dùng 1 vòng đánh nhanh:
@@ -767,15 +784,18 @@ async function runTests() {
     assert.strictEqual(dragonStrikeEvt.hits.length, 1);
 
     // 10b. Kiểm tra Bật/Tắt PK tại Boss Thế Giới: đồ sát xóa sạch BXH & tước toàn bộ thưởng lượt Boss hiện tại
+    const nearWbInitPromise = new Promise((r) => socketNear.once('world_boss_update', r));
     await new Promise((r) => socketNear.emit('change_map', { map_id: 'tang_boss_the_gioi' }, r));
-    await sleep(120);
+    const nearWbInit = await nearWbInitPromise;
+    // Đứng cách Boss đúng 325px (> 280px vòng sát thương Boss & < 360px tầm Ngự Kiếm) để không bị Boss đánh chết nhầm
+    const safeNearY = Math.round((nearWbInit.boss?.y || 1680) + 325);
+    await new Promise((r) => socketNear.emit('move_to', { x: 1700, y: safeNearY }, r));
+    await new Promise((r) => socketBoss.emit('move_to', { x: 1700, y: safeNearY - 120 }, r));
+    await sleep(1100);
     const nearHitBoss = await new Promise((r) =>
       socketNear.emit('cast_skill', { skillId: 1, targetType: 'monster', targetId: 'boss_world_1' }, r)
     );
-    assert.strictEqual(nearHitBoss.ok, true, 'NearPlayer phải đánh trúng Boss Thế Giới để lên BXH');
-    // Lùi nhẹ ra khỏi tầm đánh 280px của Boss Thế Giới nhưng vẫn trong tầm Skill 1 (360px) của ThienTon
-    await new Promise((r) => socketNear.emit('move_to', { x: 2000, y: 2470 }, r));
-    await sleep(250);
+    assert.strictEqual(nearHitBoss.ok, true, `NearPlayer phải đánh trúng Boss Thế Giới để lên BXH: ${nearHitBoss.error}`);
 
     // Khi cả 2 đều TẮT PK, không được tấn công người chơi khác trên map Boss Thế Giới
     const blockedBossPk = await new Promise((r) =>
@@ -1245,13 +1265,9 @@ async function runTests() {
       socketA.once('aoi_snapshot', r);
       socketA.emit('change_map', { map_id: 'huyet_sat_bi_canh' });
     });
-    const hsCoreBoss = huyetSnap.monsters.find((m) => m[0] === 'boss_long');
-    assert.ok(hsCoreBoss, 'Huyết Sát Bí Cảnh vùng lõi phải có Tứ Linh Boss Thái Cổ Thần Long (boss_long)');
-    assert.strictEqual(
-      hsCoreBoss[7],
-      FOUR_BEASTS_ATTACK_RANGE,
-      `boss_long phải có attackRange x3 = ${FOUR_BEASTS_ATTACK_RANGE}px`
-    );
+    const hsCoreBoss = huyetSnap.monsters.find((m) => m[0] === 'boss_hs_4');
+    assert.ok(hsCoreBoss, 'Huyết Sát Bí Cảnh vùng lõi phải giữ nguyên Boss thường Cửu Thiên Ma Long Đế (boss_hs_4)');
+    assert.strictEqual(hsCoreBoss[7], 260, 'boss_hs_4 phải giữ nguyên attackRange = 260px');
 
     const hsMonster = huyetSnap.monsters.find(
       (m) => !String(m[0]).startsWith('boss_') && Math.hypot(m[2] - MAP_CENTER, m[3] - MAP_CENTER) <= 355
@@ -1358,26 +1374,26 @@ async function runTests() {
     assert.strictEqual(savedFarAdminRow.canh_gioi, 50);
     assert.strictEqual(savedFarAdminRow.linh_thach, 999999);
 
-    // 11c. Kiểm tra Tứ Linh Boss (boss_quy) tầm đánh x3 (840px), phân tầng sát thương Top 1 (100%) / Top 2 (75%) / Mới vào (50%) & Né ngoài tầm
+    // 11c. Kiểm tra Tứ Linh Boss (boss_quy ở Góc Tây Bắc map Boss Thế Giới) tầm đánh x3 (840px), BXH độc lập & phân tầng sát thương
     // Tái sử dụng 4 tài khoản đã offline (regA, regDan, regShop, regDivine) để không vượt ngưỡng authRateLimiter 15 req/phút
     const regQ1 = regA;
     const regQ2 = regDan;
     const regQ3 = regShop;
     const regQOut = regDivine;
     await runDb(
-      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 50000, def = 500, map_id = 'huyet_sat_bi_canh', pos_x = 4000, pos_y = 900 WHERE id = ?",
+      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 50000, def = 500, map_id = 'tang_boss_the_gioi', pos_x = 580, pos_y = 780 WHERE id = ?",
       [regQ1.player.id]
     );
     await runDb(
-      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 15000, def = 500, map_id = 'huyet_sat_bi_canh', pos_x = 4000, pos_y = 950 WHERE id = ?",
+      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 15000, def = 500, map_id = 'tang_boss_the_gioi', pos_x = 580, pos_y = 830 WHERE id = ?",
       [regQ2.player.id]
     );
     await runDb(
-      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 5000, def = 500, map_id = 'huyet_sat_bi_canh', pos_x = 4000, pos_y = 1000 WHERE id = ?",
+      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 5000, def = 500, map_id = 'tang_boss_the_gioi', pos_x = 580, pos_y = 880 WHERE id = ?",
       [regQ3.player.id]
     );
     await runDb(
-      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 5000, def = 500, map_id = 'huyet_sat_bi_canh', pos_x = 4000, pos_y = 1720 WHERE id = ?",
+      "UPDATE users SET canh_gioi = 81, hp = 500000, max_hp = 500000, atk = 5000, def = 500, map_id = 'tang_boss_the_gioi', pos_x = 580, pos_y = 1600 WHERE id = ?",
       [regQOut.player.id]
     );
     const { socket: sQ1 } = await connectSocket(regQ1.token);
@@ -1386,7 +1402,7 @@ async function runTests() {
     const { socket: sQOut } = await connectSocket(regQOut.token);
     sockets.push(sQ1, sQ2, sQ3, sQOut);
 
-    // Top1 gây nhiều dame hơn Top2 lên boss_quy (tại 4000, 700), còn Q3 chưa đánh (mới vào) và QOut đứng cách 1020px (> 840px)
+    // Top1 gây nhiều dame hơn Top2 lên boss_quy (tại Góc Tây Bắc 580, 580), còn Q3 chưa đánh (mới vào) và QOut đứng cách 1020px (> 840px)
     const rQ1 = await new Promise((r) =>
       sQ1.emit('cast_skill', { skillId: 1, targetType: 'monster', targetId: 'boss_quy' }, r)
     );
@@ -1408,15 +1424,15 @@ async function runTests() {
       sQ1.on('boss_attack_vfx', onVfx);
     });
     const quyHudPromise = new Promise((resolve, reject) => {
-      const tmr = setTimeout(() => reject(new Error('Timeout chờ area_boss_update của boss_quy')), 8000);
+      const tmr = setTimeout(() => reject(new Error('Timeout chờ world_boss_update của boss_quy')), 8000);
       function onHud(pkt) {
         if (pkt?.boss?.id === 'boss_quy' && pkt.topDamagers.length >= 2) {
           clearTimeout(tmr);
-          sQ1.off('area_boss_update', onHud);
+          sQ1.off('world_boss_update', onHud);
           resolve(pkt);
         }
       }
-      sQ1.on('area_boss_update', onHud);
+      sQ1.on('world_boss_update', onHud);
     });
 
     const [quyVfx, quyHud] = await Promise.all([quyVfxPromise, quyHudPromise]);
@@ -1533,10 +1549,35 @@ async function runTests() {
     sDivineFar.disconnect();
     await sleep(200);
 
-    // 11e. Kiểm tra sự kiện four_beasts_update trả đủ 4 Tứ Linh Boss khi vào Huyết Sát Bí Cảnh
-    const fourBeastsPromise = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Timeout chờ four_beasts_update')), 4000);
-      socketFar.once('four_beasts_update', (pkt) => {
+    // 11e. Kiểm tra map_bosses_update trả đủ 5 Boss (1 trung tâm + 4 Tứ Linh góc) ở Boss TG & 4 Boss thường ở Huyết Sát Bí Cảnh
+    const bossMapListPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout chờ map_bosses_update trên Boss TG')), 4000);
+      socketFar.once('map_bosses_update', (pkt) => {
+        clearTimeout(timer);
+        resolve(pkt);
+      });
+    });
+    const enterBossForList = await new Promise((r) =>
+      socketFar.emit('change_map', { map_id: 'tang_boss_the_gioi' }, r)
+    );
+    assert.strictEqual(enterBossForList.ok, true);
+    const bossMapListPkt = await bossMapListPromise;
+    assert.strictEqual(bossMapListPkt.bosses.length, 5, 'Map Boss Thế Giới phải trả đủ 5 Boss (1 chính + 4 Tứ Linh góc)');
+    assert.deepStrictEqual(
+      bossMapListPkt.bosses.map((b) => [b.id, b.locationLabel, b.tag]),
+      [
+        ['boss_world_1', 'Trung Tâm', 'BOSS TG'],
+        ['boss_quy', 'Góc Tây Bắc', 'DEF x4'],
+        ['boss_ly', 'Góc Đông Bắc', 'ATK x4'],
+        ['boss_phuong', 'Góc Tây Nam', 'HP x4'],
+        ['boss_long', 'Góc Đông Nam', 'ALL x3'],
+      ]
+    );
+
+    await sleep(450);
+    const hsBossListPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout chờ map_bosses_update trên Huyết Sát')), 4000);
+      socketFar.once('map_bosses_update', (pkt) => {
         clearTimeout(timer);
         resolve(pkt);
       });
@@ -1545,16 +1586,11 @@ async function runTests() {
       socketFar.emit('change_map', { map_id: 'huyet_sat_bi_canh' }, r)
     );
     assert.strictEqual(enterHsForList.ok, true);
-    const fourBeastsPkt = await fourBeastsPromise;
-    assert.strictEqual(fourBeastsPkt.bosses.length, 4, 'Phải trả đủ 4 Tứ Linh Boss cho bảng chọn ở Huyết Sát Bí Cảnh');
+    const hsBossListPkt = await hsBossListPromise;
+    assert.strictEqual(hsBossListPkt.bosses.length, 4, 'Huyết Sát Bí Cảnh phải giữ nguyên đủ 4 Boss thường cũ');
     assert.deepStrictEqual(
-      fourBeastsPkt.bosses.map((b) => [b.id, b.tag]),
-      [
-        ['boss_quy', 'DEF x4'],
-        ['boss_ly', 'ATK x4'],
-        ['boss_phuong', 'HP x4'],
-        ['boss_long', 'ALL x3'],
-      ]
+      hsBossListPkt.bosses.map((b) => b.id),
+      ['boss_hs_1', 'boss_hs_2', 'boss_hs_3', 'boss_hs_4']
     );
     // Kiểm tra không cho bật PK ở bản đồ ngoài Boss Thế Giới
     const invalidPkRes = await new Promise((r) => socketFar.emit('toggle_pk', { enabled: true }, r));
