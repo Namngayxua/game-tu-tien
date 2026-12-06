@@ -244,10 +244,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.13.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.14.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.13.0');
+    assert.strictEqual(health.version, '1.14.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -466,27 +466,24 @@ async function runTests() {
     );
 
     // Kiểm tra thêm 2 vật phẩm Quick-Use mới: Huyết Khí Đan (hồi HP) & Cuồng Bạo Đan (+30% ATK)
-    // Hạ thêm 1 quái ở Vạn Thú Sơn nếu cần thêm Thanh Linh Thảo (tự khóa mục tiêu gần nhất hoặc tới sát quái)
+    // Nếu chưa còn Thanh Linh Thảo, hái thêm 1 bụi thảo gần nhất (đảm bảo 100% không phụ thuộc tỷ lệ rơi ngẫu nhiên của quái)
     if ((useRes.player.inventory.linh_thao || 0) < 1) {
-      const nextMob = [...vanThuSnap.monsters]
-        .filter((m) => m[0] !== targetMonster[0])
+      const nextHerb = [...vanThuSnap.herbs]
+        .filter((h) => h[0] !== targetHerb[0])
         .sort(
           (a, b) =>
             Math.hypot(a[2] - targetHerb[2], a[3] - targetHerb[3]) -
             Math.hypot(b[2] - targetHerb[2], b[3] - targetHerb[3])
         )[0];
-      if (nextMob) {
-        const dMob = Math.hypot(nextMob[2] - targetHerb[2], nextMob[3] - targetHerb[3]);
-        if (dMob > 300) {
-          await new Promise((r) => socketA.emit('move_to', { x: nextMob[2], y: nextMob[3] }, r));
-          await sleep(Math.min(2200, Math.ceil(((dMob - 220) / 220) * 1000)));
-        }
-        await sleep(820);
-        const extraLoot = new Promise((r) => socketA.once('loot_drop', r));
-        const rEx = await new Promise((r) =>
-          socketA.emit('cast_skill', { skillId: 1, targetType: 'monster', targetId: nextMob[0] }, r)
+      if (nextHerb) {
+        const dHerb = Math.hypot(nextHerb[2] - targetHerb[2], nextHerb[3] - targetHerb[3]);
+        await new Promise((r) => socketA.emit('move_to', { x: nextHerb[2], y: nextHerb[3] }, r));
+        await sleep(Math.max(400, Math.ceil((dHerb / 220) * 1000) + 150));
+        const gatherDone2 = new Promise((r) => socketA.once('gather_complete', r));
+        const g2 = await new Promise((r) =>
+          socketA.emit('gather_herb', { herbId: nextHerb[0] }, r)
         );
-        if (rEx.ok && rEx.hits[0]?.killed) await extraLoot;
+        if (g2.ok) await gatherDone2;
       }
     }
 
@@ -512,6 +509,45 @@ async function runTests() {
     );
     assert.strictEqual(useCb.ok, true, 'Dùng nhanh Cuồng Bạo Đan phải thành công');
     assert.strictEqual(useCb.atkBuffDurationMs, 12000, 'Cuồng Bạo Đan phải kích hoạt buff 12s');
+
+    // 8b. Kiểm tra Luyện Đan tối đa (craftAll: true) & Phục Dụng hàng loạt (quantity >= 1, nhịp 180ms không bị rate-limit)
+    const regDan = await registerUser('DanSu');
+    await runDb('UPDATE users SET linh_thach = 1000, canh_gioi = 1 WHERE id = ?', [regDan.player.id]);
+    await runDb('INSERT INTO inventory (user_id, item_id, quantity) VALUES (?, ?, ?)', [
+      regDan.player.id,
+      'linh_thao',
+      53,
+    ]);
+    const { socket: socketDan } = await connectSocket(regDan.token);
+    sockets.push(socketDan);
+
+    const craftAllRes = await new Promise((r) =>
+      socketDan.emit('craft_pill', { recipeId: 'tu_khi_dan', craftAll: true }, r)
+    );
+    assert.strictEqual(craftAllRes.ok, true, `Luyện tối đa thất bại: ${craftAllRes.error}`);
+    assert.strictEqual(craftAllRes.quantity, 26, '53 Thanh Linh Thảo + 1000 LT phải luyện được đúng 26 Tụ Khí Đan');
+    assert.strictEqual(craftAllRes.message, 'Luyện thành công x26 Tụ Khí Đan!');
+    assert.strictEqual(craftAllRes.linh_thach, 220, 'Phải trừ đúng 26*30 = 780 LT, còn lại 220 LT');
+    assert.strictEqual(craftAllRes.inventory.linh_thao, 1, 'Phải còn dư đúng 1 Thanh Linh Thảo');
+    assert.strictEqual(craftAllRes.inventory.tu_khi_dan, 26);
+
+    const bulkUse1 = await new Promise((r) =>
+      socketDan.emit('use_item', { itemId: 'tu_khi_dan', quantity: 5 }, r)
+    );
+    assert.strictEqual(bulkUse1.ok, true, `Phục dụng x5 thất bại: ${bulkUse1.error}`);
+    assert.strictEqual(bulkUse1.usedQty, 5);
+    assert.strictEqual(bulkUse1.player.inventory.tu_khi_dan, 21);
+
+    // Gọi nhịp kế tiếp sau 180ms với quantity vượt quá tồn kho -> không bị rate-limit và kẹp đúng 21 viên còn lại
+    await sleep(180);
+    const bulkUse2 = await new Promise((r) =>
+      socketDan.emit('use_item', { itemId: 'tu_khi_dan', quantity: 999 }, r)
+    );
+    assert.strictEqual(bulkUse2.ok, true, `Phục dụng nhịp 180ms thất bại: ${bulkUse2.error}`);
+    assert.strictEqual(bulkUse2.usedQty, 21, 'Phải kẹp an toàn về đúng 21 viên đang có');
+    assert.strictEqual(bulkUse2.player.inventory.tu_khi_dan || 0, 0);
+    socketDan.disconnect();
+    await sleep(200);
 
     // 9. PK Thời Gian Thực tại Huyết Sát Bí Cảnh & Hồi Sinh về Thanh Vân Môn sau 5 giây
     await new Promise((r) => socketA.emit('change_map', { map_id: 'huyet_sat_bi_canh' }, r));

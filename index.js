@@ -751,13 +751,15 @@ io.on('connection', async (socket) => {
     }
   });
 
-  // Luyện Đan: Dùng Linh Thạch + Dược Thảo luyện Tụ Khí Đan hoặc Trúc Cơ Đan
+  // Luyện Đan: Dùng Linh Thạch + Dược Thảo luyện 1 mẻ, nhiều mẻ (quantity) hoặc tối đa (craftAll: true)
   socket.on('craft_pill', async (payload, ack) => {
     if (!checkRate('craft_pill', ack, 'craft_pill_result')) return;
     const player = activePlayers.get(userId);
     if (!player || player.socketId !== socket.id) return;
 
     const recipeId = typeof payload === 'string' ? payload : payload?.recipeId;
+    const craftAll = typeof payload === 'object' && Boolean(payload?.craftAll);
+    const rawQty = typeof payload === 'object' && payload?.quantity != null ? Number(payload.quantity) : 1;
     const recipe = ALCHEMY_RECIPES[recipeId];
     if (!recipe) {
       return replyEvent(socket, 'craft_pill_result', ack, {
@@ -784,13 +786,26 @@ io.on('connection', async (socket) => {
       }
     }
 
-    player.linh_thach -= recipe.linhThachCost;
+    const maxByLt =
+      recipe.linhThachCost > 0 ? Math.floor(player.linh_thach / recipe.linhThachCost) : Number.MAX_SAFE_INTEGER;
+    const maxByIngs = recipe.ingredients.map((ing) =>
+      Math.floor((player.inventory[ing.itemId] || 0) / ing.qty)
+    );
+    const maxBatches = Math.max(1, Math.min(maxByLt, ...maxByIngs));
+    const batches = craftAll
+      ? maxBatches
+      : Math.max(1, Math.min(maxBatches, Math.floor(Number.isFinite(rawQty) ? rawQty : 1)));
+
+    const totalCostLt = recipe.linhThachCost * batches;
+    const totalOutputQty = recipe.outputQty * batches;
+
+    player.linh_thach -= totalCostLt;
     for (const ing of recipe.ingredients) {
-      player.inventory[ing.itemId] -= ing.qty;
+      player.inventory[ing.itemId] -= ing.qty * batches;
       if (player.inventory[ing.itemId] <= 0) delete player.inventory[ing.itemId];
     }
     player.inventory[recipe.outputItemId] =
-      (player.inventory[recipe.outputItemId] || 0) + recipe.outputQty;
+      (player.inventory[recipe.outputItemId] || 0) + totalOutputQty;
     player.last_online = Date.now();
     player.dirty = true;
 
@@ -799,19 +814,28 @@ io.on('connection', async (socket) => {
       ok: true,
       itemId: recipe.outputItemId,
       itemName: outItem.name,
-      message: `Luyện thành công 1 viên ${outItem.name}!`,
+      batches,
+      quantity: totalOutputQty,
+      message:
+        totalOutputQty > 1
+          ? `Luyện thành công x${totalOutputQty.toLocaleString('en-US')} ${outItem.name}!`
+          : `Luyện thành công 1 viên ${outItem.name}!`,
       linh_thach: player.linh_thach,
       inventory: { ...player.inventory },
     });
   });
 
-  // Phục dụng Đan Dược từ Túi Đồ
+  // Phục dụng Đan Dược từ Túi Đồ (hỗ trợ quantity >= 1 an toàn, không vượt quá số lượng đang có)
   socket.on('use_item', (payload, ack) => {
     if (!checkRate('use_item', ack, 'use_item_result')) return;
     const player = activePlayers.get(userId);
     if (!player || player.socketId !== socket.id) return;
 
     const itemId = typeof payload === 'string' ? payload : payload?.itemId;
+    const requestedQty = Math.max(
+      1,
+      Math.floor(Number(typeof payload === 'object' ? payload?.quantity : 1) || 1)
+    );
     const item = ITEMS[itemId];
     if (!item || item.type !== 'pill') {
       return replyEvent(socket, 'use_item_result', ack, {
@@ -820,31 +844,43 @@ io.on('connection', async (socket) => {
       });
     }
 
-    if ((player.inventory[itemId] || 0) < 1) {
+    const ownedQty = player.inventory[itemId] || 0;
+    if (ownedQty < 1) {
       return replyEvent(socket, 'use_item_result', ack, {
         ok: false,
         error: `Không có ${item.name} trong túi đồ`,
       });
     }
 
+    let qtyToUse = Math.min(ownedQty, requestedQty, 50);
     let message = '';
     let atkBuffDurationMs = 0;
+
     if (itemId === 'tu_khi_dan') {
-      const tuViGain = getTuKhiDanGain(player.canh_gioi);
-      player.tu_vi += tuViGain;
-      message = `Phục dụng ${item.name}, nhận ngay +${tuViGain.toLocaleString('en-US')} Tu Vi!`;
+      const totalTuViGain = getTuKhiDanGain(player.canh_gioi) * qtyToUse;
+      player.tu_vi += totalTuViGain;
+      message = `Phục dụng ${qtyToUse > 1 ? `x${qtyToUse} ` : ''}${item.name}, nhận ngay +${totalTuViGain.toLocaleString('en-US')} Tu Vi!`;
     } else if (item.tuViGain) {
-      player.tu_vi += item.tuViGain;
-      message = `Phục dụng ${item.name}, nhận ngay +${item.tuViGain.toLocaleString('en-US')} Tu Vi!`;
+      const totalTuViGain = item.tuViGain * qtyToUse;
+      player.tu_vi += totalTuViGain;
+      message = `Phục dụng ${qtyToUse > 1 ? `x${qtyToUse} ` : ''}${item.name}, nhận ngay +${totalTuViGain.toLocaleString('en-US')} Tu Vi!`;
     } else if (item.healRatio) {
-      const healAmt = Math.round(player.max_hp * item.healRatio);
-      player.hp = Math.min(player.max_hp, player.hp + healAmt);
+      const healPerPill = Math.max(1, Math.round(player.max_hp * item.healRatio));
+      const missingHp = Math.max(0, player.max_hp - player.hp);
+      if (qtyToUse > 1) {
+        qtyToUse = missingHp > 0 ? Math.min(qtyToUse, Math.max(1, Math.ceil(missingHp / healPerPill))) : 1;
+      }
+      const totalHeal = healPerPill * qtyToUse;
+      player.hp = Math.min(player.max_hp, player.hp + totalHeal);
       mapEngine.markDirty(player);
-      message = `Phục dụng ${item.name}, hồi ngay +${healAmt} Sinh Lực!`;
+      message = `Phục dụng ${qtyToUse > 1 ? `x${qtyToUse} ` : ''}${item.name}, hồi ngay +${totalHeal.toLocaleString('en-US')} Sinh Lực!`;
     } else if (item.atkBonusDurationMs) {
-      atkBuffDurationMs = item.atkBonusDurationMs;
-      player.atkBuffUntil = Date.now() + atkBuffDurationMs;
-      message = `Phục dụng ${item.name}, tăng +30% Công Kích trong ${Math.round(atkBuffDurationMs / 1000)} giây!`;
+      const now = Date.now();
+      const baseEnd = Math.max(now, player.atkBuffUntil || 0);
+      const nextEnd = Math.min(now + 300_000, baseEnd + item.atkBonusDurationMs * qtyToUse);
+      player.atkBuffUntil = nextEnd;
+      atkBuffDurationMs = Math.max(item.atkBonusDurationMs, nextEnd - now);
+      message = `Phục dụng ${qtyToUse > 1 ? `x${qtyToUse} ` : ''}${item.name}, tăng +30% Công Kích trong ${Math.round(atkBuffDurationMs / 1000)} giây!`;
     } else if (itemId === 'truc_co_dan') {
       if ((player.breakthrough_bonus || 0) >= item.breakthroughBonus) {
         return replyEvent(socket, 'use_item_result', ack, {
@@ -852,11 +888,12 @@ io.on('connection', async (socket) => {
           error: 'Dược lực Trúc Cơ Đan (+15% Đột Phá) vẫn đang hiệu lực',
         });
       }
+      qtyToUse = 1;
       player.breakthrough_bonus = item.breakthroughBonus;
       message = `Phục dụng ${item.name}, lần Đột Phá kế tiếp tăng +15% tỷ lệ thành công!`;
     }
 
-    player.inventory[itemId] -= 1;
+    player.inventory[itemId] -= qtyToUse;
     if (player.inventory[itemId] <= 0) delete player.inventory[itemId];
     player.last_online = Date.now();
     player.dirty = true;
@@ -864,6 +901,7 @@ io.on('connection', async (socket) => {
     return replyEvent(socket, 'use_item_result', ack, {
       ok: true,
       itemId,
+      usedQty: qtyToUse,
       message,
       atkBuffDurationMs,
       player: serializePlayer(player),
