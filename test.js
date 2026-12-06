@@ -224,10 +224,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.12.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.12.1, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.12.0');
+    assert.strictEqual(health.version, '1.12.1');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -242,17 +242,15 @@ async function runTests() {
     assert.strictEqual(health.worldBoss.boss.maxHp, WORLD_BOSS_MAX_HP);
     assert.strictEqual(health.worldBoss.boss.alive, true);
 
-    // 2b. Kiểm tra CORS theo CLIENT_URL (cho phép localhost:5173, chặn domain lạ)
+    // 2b. Kiểm tra CORS mở cho phép mọi tên miền online (Render.com)
     const okCors = await fetch(`${BASE_URL}/health`, {
-      headers: { Origin: 'http://localhost:5173' },
+      headers: { Origin: 'https://game-tu-tien.onrender.com' },
     });
     assert.strictEqual(okCors.status, 200);
-    assert.strictEqual(okCors.headers.get('access-control-allow-origin'), 'http://localhost:5173');
-
-    const badCors = await fetch(`${BASE_URL}/health`, {
-      headers: { Origin: 'https://evil-attacker.example' },
-    });
-    assert.strictEqual(badCors.status, 403, 'CORS phải chặn domain không nằm trong CLIENT_URL');
+    assert.strictEqual(
+      okCors.headers.get('access-control-allow-origin'),
+      'https://game-tu-tien.onrender.com'
+    );
 
     // 3. Đăng ký 3 tài khoản (HanLap mạnh để test đánh quái & PK, NearPlayer & FarPlayer)
     const regA = await registerUser('HanLap');

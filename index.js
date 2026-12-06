@@ -56,28 +56,9 @@ const LEADERBOARD_INTERVAL_MS = 3 * 1000; // Cập nhật Thiên Kiêu Bảng On
 const MAX_CHAT_LENGTH = 300;
 const JWT_EXPIRES_IN = '7d';
 
-// Cấu hình CORS: nếu CLIENT_URL không khai báo trên Render (chạy 1 cổng cùng origin) thì cho phép '*', nếu có thì lọc chặt + tự thêm RENDER_EXTERNAL_URL
-const RAW_CLIENT_URL = (process.env.CLIENT_URL || '').trim();
-const RENDER_URL = (process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
-const ALLOWED_ORIGINS =
-  !RAW_CLIENT_URL || RAW_CLIENT_URL === '*'
-    ? '*'
-    : [
-        ...RAW_CLIENT_URL.split(',')
-          .map((s) => s.trim().replace(/\/+$/, ''))
-          .filter(Boolean),
-        ...(RENDER_URL ? [RENDER_URL] : []),
-      ];
-
-function corsOriginHandler(origin, callback) {
-  if (!origin || ALLOWED_ORIGINS === '*') return callback(null, true);
-  const normalized = origin.replace(/\/+$/, '');
-  if (ALLOWED_ORIGINS.includes(normalized)) return callback(null, true);
-  return callback(new Error(`Origin không được phép bởi CORS: ${origin}`));
-}
-
+// Mở CORS cho phép mọi tên miền online truy cập (tương thích Render.com + credentials)
 const corsOptions = {
-  origin: corsOriginHandler,
+  origin: true,
   credentials: true,
 };
 
