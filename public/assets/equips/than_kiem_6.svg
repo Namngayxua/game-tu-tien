@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <radialGradient id="tk_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fde047" stop-opacity="0.72"/>
+      <stop offset="45%" stop-color="#ef4444" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#7f1d1d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tk_blade" x1="20%" y1="82%" x2="78%" y2="20%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="30%" stop-color="#fb923c"/>
+      <stop offset="65%" stop-color="#dc2626"/>
+      <stop offset="100%" stop-color="#7f1d1d"/>
+    </linearGradient>
+    <linearGradient id="tk_edge" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#fffbeb"/>
+      <stop offset="50%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f97316"/>
+    </linearGradient>
+    <linearGradient id="tk_gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#92400e"/>
+    </linearGradient>
+    <filter id="tk_glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Hào quang lửa đỏ-vàng -->
+  <circle cx="122" cy="134" r="108" fill="url(#tk_aura)"/>
+
+  <!-- Ngọn lửa thần bùng cháy quanh thân kiếm -->
+  <path d="M52 214 C34 176 58 134 94 106 C76 132 82 148 96 142 C110 112 148 80 174 74 C156 106 164 128 186 122 C164 160 128 192 86 218 Z" fill="#ef4444" opacity="0.58" filter="url(#tk_glow)"/>
+  <path d="M62 204 C56 172 78 140 108 118 C98 142 106 154 120 144 C132 126 154 102 168 98 C154 130 124 174 78 208 Z" fill="#fb923c" opacity="0.65"/>
+
+  <!-- Thân cự kiếm (nghiêng 45 độ từ góc dưới trái lên góc trên phải) -->
+  <g transform="rotate(45 128 128)">
+    <!-- Lưỡi kiếm bản rộng sắc lẹm -->
+    <path d="M128 240 L103 196 L108 98 L128 84 L148 98 L153 196 Z" fill="url(#tk_blade)" stroke="url(#tk_edge)" stroke-width="3.5" stroke-linejoin="round"/>
+    <!-- Gân lửa lõi kiếm sáng rực -->
+    <path d="M128 228 L119 190 L123 106 L128 96 L133 106 L137 190 Z" fill="#fef08a" opacity="0.92"/>
+    <path d="M128 214 L125 112 L128 104 L131 112 Z" fill="#ffffff"/>
+    <!-- Phù văn cổ trên lưỡi kiếm -->
+    <path d="M116 142 L128 132 L140 142 M115 166 L128 156 L141 166 M118 190 L128 181 L138 190" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round" opacity="0.85"/>
+
+    <!-- Chắn kiếm đầu Rồng Vàng -->
+    <path d="M88 94 C100 80 116 78 128 82 C140 78 156 80 168 94 C156 106 142 108 128 102 C114 108 100 106 88 94 Z" fill="url(#tk_gold)" stroke="#fef08a" stroke-width="2.4"/>
+    <polygon points="128,74 140,92 128,108 116,92" fill="#dc2626" stroke="#fef08a" stroke-width="2"/>
+    <circle cx="128" cy="91" r="4.5" fill="#fef08a"/>
+
+    <!-- Chuôi kiếm quấn gấm đỏ-vàng -->
+    <rect x="121" y="34" width="14" height="46" rx="5" fill="#7f1d1d" stroke="url(#tk_gold)" stroke-width="2.5"/>
+    <path d="M121 44 L135 50 M121 54 L135 60 M121 64 L135 70" stroke="#fde047" stroke-width="2.2"/>
+    <!-- Chóp chuôi cầu lửa -->
+    <circle cx="128" cy="27" r="10" fill="url(#tk_gold)" stroke="#fef08a" stroke-width="2.2"/>
+    <circle cx="128" cy="27" r="4.5" fill="#ef4444"/>
+  </g>
+
+  <!-- Tia lôi điện vàng rực quấn quanh lưỡi kiếm -->
+  <g filter="url(#tk_glow)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M46 184 L74 166 L66 150 L102 134 L94 118 L138 98" stroke="#fef08a" stroke-width="3.2"/>
+    <path d="M90 218 L112 188 L128 194 L152 160 L172 162 L202 126" stroke="#fde047" stroke-width="3"/>
+    <path d="M68 128 L92 112 L88 94 L118 82" stroke="#ffffff" stroke-width="2"/>
+  </g>
+
+  <!-- Hạt lửa và tia sáng -->
+  <circle cx="54" cy="144" r="3" fill="#fef08a"/>
+  <circle cx="192" cy="156" r="2.8" fill="#fb923c"/>
+  <circle cx="148" cy="206" r="3.2" fill="#fde047"/>
+  <circle cx="96" cy="78" r="2.6" fill="#fef08a"/>
+</svg>

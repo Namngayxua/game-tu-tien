@@ -42,6 +42,7 @@ const SOCKET_EVENT_INTERVALS = Object.freeze({
   use_pow: 500,
   dot_pha: 1000,
   move_to: 60,
+  pickup_item: 80,
   gather_herb: 300,
   change_map: 400,
   upgrade_cong_phap: 250,

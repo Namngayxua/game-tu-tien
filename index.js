@@ -27,6 +27,7 @@ const { ITEMS, ALCHEMY_RECIPES } = require('./config/items');
 const {
   RARITIES,
   EQUIPMENT_LIST,
+  SHOP_EQUIPMENT_LIST,
   getEquipment,
   parseOwnedEquips,
   getEquipmentBonuses,
@@ -73,6 +74,12 @@ let leaderboardRanksMap = {};
 let leaderboardTotalOnline = 0;
 let leaderboardUpdatedAt = 0;
 
+function getEffectiveTuViPerSec(player) {
+  const base = getTuViPerSec(player.cong_phap_lv);
+  const bonus = getEquipmentBonuses(player.equipped_robe, player.equipped_sword, player.equipped_pet);
+  return Math.round(base * (1 + (bonus.tuViPct || 0)));
+}
+
 function serializePlayer(p) {
   const realm = getRealm(p.canh_gioi);
   const congPhapLv = normalizeCongPhapLv(p.cong_phap_lv);
@@ -81,7 +88,8 @@ function serializePlayer(p) {
     realm.requiredTuVi == null ? 0 : Number(Math.min(0.98, realm.breakthroughRate + bonus).toFixed(3));
   const equippedRobe = p.equipped_robe || null;
   const equippedSword = p.equipped_sword || null;
-  const equipBonuses = getEquipmentBonuses(equippedRobe, equippedSword);
+  const equippedPet = p.equipped_pet || null;
+  const equipBonuses = getEquipmentBonuses(equippedRobe, equippedSword, equippedPet);
 
   return {
     id: p.id,
@@ -95,7 +103,7 @@ function serializePlayer(p) {
     base_breakthrough_rate: realm.breakthroughRate,
     breakthrough_bonus: bonus,
     tu_vi: p.tu_vi,
-    tu_vi_per_sec: getTuViPerSec(congPhapLv),
+    tu_vi_per_sec: getEffectiveTuViPerSec(p),
     linh_thach: p.linh_thach,
     cong_phap_lv: congPhapLv,
     max_cong_phap: MAX_CONG_PHAP,
@@ -107,8 +115,12 @@ function serializePlayer(p) {
     def: p.def,
     crit_rate: equipBonuses.crit_rate,
     crit_damage: equipBonuses.crit_damage,
+    boss_damage_bonus: equipBonuses.bossDamageBonus,
+    hp_regen_pct: equipBonuses.hpRegenPct,
+    pet_pickup_radius: equipBonuses.autoPickupRadius,
     equipped_robe: equippedRobe,
     equipped_sword: equippedSword,
+    equipped_pet: equippedPet,
     owned_equips: parseOwnedEquips(p.owned_equips),
     pow_energy: Number(p.pow_energy) || 0,
     max_pow: 100,
@@ -122,17 +134,21 @@ function serializePlayer(p) {
   };
 }
 
-// Tính lại tổng chỉ số Cảnh Giới + Trang Bị khi thay/tháo đồ
+// Tính lại tổng chỉ số Cảnh Giới + Trang Bị + Bổ trợ Linh Thú (% ATK, % DEF) khi thay/tháo đồ
 function recalcPlayerEquipmentStats(player) {
   const base = getRealmTotalStats(player.canh_gioi);
-  const equipBonus = getEquipmentBonuses(player.equipped_robe, player.equipped_sword);
+  const equipBonus = getEquipmentBonuses(
+    player.equipped_robe,
+    player.equipped_sword,
+    player.equipped_pet
+  );
   const prevMaxHp = player.max_hp || base.max_hp;
   const nextMaxHp = base.max_hp + equipBonus.max_hp;
   const hpDelta = nextMaxHp - prevMaxHp;
 
   player.max_hp = nextMaxHp;
-  player.atk = base.atk + equipBonus.atk;
-  player.def = base.def + equipBonus.def;
+  player.atk = Math.round((base.atk + equipBonus.atk) * (1 + (equipBonus.atkPct || 0)));
+  player.def = Math.round((base.def + equipBonus.def) * (1 + (equipBonus.defPct || 0)));
   player.hp = Math.max(1, Math.min(nextMaxHp, (player.hp || nextMaxHp) + (hpDelta > 0 ? hpDelta : 0)));
 }
 
@@ -140,6 +156,13 @@ async function buyEquipmentForPlayer(player, equipId) {
   const equip = getEquipment(equipId);
   if (!equip) {
     return { ok: false, status: 400, error: 'Trang bị không tồn tại trong Cửa Hàng' };
+  }
+  if (equip.bossOnly) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Vật phẩm Thần Phẩm độc quyền, chỉ rơi khi kết liễu Boss Thế Giới!',
+    };
   }
 
   const owned = parseOwnedEquips(player.owned_equips);
@@ -186,11 +209,12 @@ async function wearEquipmentForPlayer(player, equipId, slotOverride = null) {
   player.owned_equips = owned;
 
   if (equipId === null || equipId === '') {
-    if (slotOverride !== 'robe' && slotOverride !== 'sword') {
-      return { ok: false, error: 'Thiếu vị trí trang bị cần tháo (robe hoặc sword)' };
+    if (slotOverride !== 'robe' && slotOverride !== 'sword' && slotOverride !== 'pet') {
+      return { ok: false, error: 'Thiếu vị trí trang bị cần tháo (robe, sword hoặc pet)' };
     }
     if (slotOverride === 'robe') player.equipped_robe = null;
-    else player.equipped_sword = null;
+    else if (slotOverride === 'sword') player.equipped_sword = null;
+    else player.equipped_pet = null;
   } else {
     const equip = getEquipment(equipId);
     if (!equip) {
@@ -208,6 +232,7 @@ async function wearEquipmentForPlayer(player, equipId, slotOverride = null) {
     }
     if (equip.slot === 'robe') player.equipped_robe = equip.id;
     else if (equip.slot === 'sword') player.equipped_sword = equip.id;
+    else if (equip.slot === 'pet') player.equipped_pet = equip.id;
   }
 
   recalcPlayerEquipmentStats(player);
@@ -339,7 +364,7 @@ app.get('/api/leaderboard', (_req, res) => {
 app.get('/api/shop/equipments', (_req, res) => {
   res.json({
     rarities: RARITIES,
-    equipments: EQUIPMENT_LIST,
+    equipments: SHOP_EQUIPMENT_LIST,
   });
 });
 
@@ -592,6 +617,7 @@ io.on('connection', async (socket) => {
           pos_y: startY,
           equipped_robe: user.equipped_robe || null,
           equipped_sword: user.equipped_sword || null,
+          equipped_pet: user.equipped_pet || null,
           owned_equips: parseOwnedEquips(user.owned_equips),
           inventory,
           breakthrough_bonus: 0,
@@ -661,7 +687,7 @@ io.on('connection', async (socket) => {
       cong_phap_lv: player.cong_phap_lv,
       max_cong_phap: MAX_CONG_PHAP,
       linh_thach: player.linh_thach,
-      tu_vi_per_sec: getTuViPerSec(player.cong_phap_lv),
+      tu_vi_per_sec: getEffectiveTuViPerSec(player),
       next_cost: getCongPhapUpgradeCost(player.cong_phap_lv),
     });
   });
@@ -1001,6 +1027,21 @@ io.on('connection', async (socket) => {
     }
   });
 
+  // Tự động nhặt vật phẩm rơi trên đất (đặc biệt khi Pet Thái Cổ Thần Long hút đồ <= 220px)
+  socket.on('pickup_item', (payload, ack) => {
+    try {
+      if (!checkRate('pickup_item', ack)) return;
+      const player = activePlayers.get(userId);
+      if (!player || player.socketId !== socket.id) return;
+
+      const itemId = typeof payload === 'string' ? payload : payload?.itemId;
+      const res = mapEngine.pickupGroundItem(player, itemId);
+      if (typeof ack === 'function') ack(res);
+    } catch (err) {
+      console.error(`[PICKUP] Lỗi nhặt đồ cho #${userId}:`, err);
+    }
+  });
+
   // Thu thập Linh Thảo (2 giây vận công)
   socket.on('gather_herb', (payload, ack) => {
     try {
@@ -1140,7 +1181,7 @@ function startLoops() {
       const now = Date.now();
 
       for (const player of activePlayers.values()) {
-        const gain = getTuViPerSec(player.cong_phap_lv);
+        const gain = getEffectiveTuViPerSec(player);
         player.tu_vi += gain;
         player.last_online = now;
         player.dirty = true;

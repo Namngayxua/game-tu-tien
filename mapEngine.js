@@ -1,7 +1,13 @@
 'use strict';
 
 const { ITEMS } = require('./config/items');
-const { RARITIES, EQUIPMENTS, parseOwnedEquips, getEquipmentBonuses } = require('./config/equipments');
+const {
+  RARITIES,
+  EQUIPMENTS,
+  DIVINE_BOSS_EQUIP_IDS,
+  parseOwnedEquips,
+  getEquipmentBonuses,
+} = require('./config/equipments');
 
 const MAP_WIDTH = 8000;
 const MAP_HEIGHT = 8000;
@@ -52,7 +58,10 @@ function calcHpRegen(player) {
   const maxHp = Number(player?.max_hp) || 100;
   const canhGioi = Number(player?.canh_gioi) || 1;
   const tuVi = Number(player?.tu_vi) || 0;
-  return Math.floor(maxHp * 0.015 + canhGioi * 25 + Math.log10(Math.max(10, tuVi)) * 10);
+  const baseRegen = Math.floor(maxHp * 0.015 + canhGioi * 25 + Math.log10(Math.max(10, tuVi)) * 10);
+  const bonus = getEquipmentBonuses(player?.equipped_robe, player?.equipped_sword, player?.equipped_pet);
+  const extraRegen = bonus.hpRegenPct > 0 ? Math.floor(maxHp * bonus.hpRegenPct) : 0;
+  return baseRegen + extraRegen;
 }
 
 // Công thức cân bằng Tu Vi & Linh Thạch rơi từ quái thường theo cấp độ mobLevel
@@ -87,6 +96,15 @@ function rollBossEquipment(pool = BOSS_TOP1_EQUIP_WEIGHTS, rng = Math.random) {
 
 function rollTop1BossEquipment(rng = Math.random) {
   return rollBossEquipment(BOSS_TOP1_EQUIP_WEIGHTS, rng);
+}
+
+// Quay ngẫu nhiên 1 trong 3 Thần Vật độc quyền cho đòn Kết Liễu Boss Thế Giới (33.3% mỗi món)
+function rollDivineBossEquipment(rng = Math.random) {
+  const idx = Math.min(
+    DIVINE_BOSS_EQUIP_IDS.length - 1,
+    Math.max(0, Math.floor(rng() * DIVINE_BOSS_EQUIP_IDS.length))
+  );
+  return EQUIPMENTS[DIVINE_BOSS_EQUIP_IDS[idx]];
 }
 
 // 4 Boss Đại Yêu trấn giữ 4 khu vực từ Hóa Thần (Lv.37) đến Đại Thừa/Độ Kiếp (Lv.81) tại Huyết Sát Bí Cảnh
@@ -553,7 +571,7 @@ function getCellCoordsForMap(mapInstance, x, y) {
 // Bảng láng giềng 3x3 mặc định cho bản đồ 8000x8000
 const NEIGHBOR_CELLS = buildNeighborTable(GRID_COLS, GRID_ROWS);
 
-// Nén thực thể người chơi 10 phần tử: [id, username, canh_gioi, x, y, hp, maxHp, isMoving, equipped_robe, equipped_sword]
+// Nén thực thể người chơi 11 phần tử: [id, username, canh_gioi, x, y, hp, maxHp, isMoving, equipped_robe, equipped_sword, equipped_pet]
 function packPlayer(p) {
   return [
     p.id,
@@ -566,6 +584,7 @@ function packPlayer(p) {
     Boolean(p.isMoving),
     p.equipped_robe || null,
     p.equipped_sword || null,
+    p.equipped_pet || null,
   ];
 }
 
@@ -608,15 +627,19 @@ function calcBossDamage(bossAtk, targetDef, mult = 1.05) {
   return Math.max(50, Math.round(base * variance));
 }
 
-// Áp dụng sát thương chí mạng từ Vũ Khí trang bị (crit_rate & crit_damage)
-function rollWeaponCrit(player, baseDmg) {
-  const bonus = getEquipmentBonuses(player.equipped_robe, player.equipped_sword);
+// Áp dụng nội tại Thần Kiếm (+15% sát thương lên Boss Thế Giới) & chí mạng từ Vũ Khí trang bị
+function rollWeaponCrit(player, baseDmg, target = null) {
+  const bonus = getEquipmentBonuses(player.equipped_robe, player.equipped_sword, player.equipped_pet);
+  let dmgAfterPassive = baseDmg;
+  if (target?.isWorldBoss && bonus.bossDamageBonus > 0) {
+    dmgAfterPassive = Math.round(dmgAfterPassive * (1 + bonus.bossDamageBonus));
+  }
   const critRate = bonus.crit_rate || 0;
   if (critRate > 0 && Math.random() < critRate) {
     const mult = 1.5 + (bonus.crit_damage || 0);
-    return { damage: Math.max(baseDmg + 1, Math.round(baseDmg * mult)), isCrit: true };
+    return { damage: Math.max(dmgAfterPassive + 1, Math.round(dmgAfterPassive * mult)), isCrit: true };
   }
-  return { damage: baseDmg, isCrit: false };
+  return { damage: dmgAfterPassive, isCrit: false };
 }
 // Sát thương xuyên giáp cho chiêu đặc biệt Pow (500% ATK, bỏ qua toàn bộ DEF + cộng thưởng xuyên giáp)
 function calcPowDamage(atk, def) {
@@ -1361,14 +1384,55 @@ function createMapEngine(io, options = {}) {
       mapInstance.lastTopDamagers = topDamagers;
     }
 
-    // Quay ngẫu nhiên 1 trang bị độc quyền cho Top 1 theo pool của từng Boss
+    // Boss Thế Giới: Đòn Kết Liễu (Last-Hit) chắc chắn nhận 1 trong 3 Thần Phẩm (33.3% mỗi món); người khác chỉ nhận thưởng thường.
+    // Boss Đại Yêu khu vực: giữ cơ chế thưởng Top 1 theo pool thường.
+    const killerId = killer?.id || null;
+    const killerName = killer?.username || 'Ẩn Danh';
+    const rolledDivineEquip = boss.isWorldBoss && killerId ? rollDivineBossEquipment() : null;
     const rolledTop1Equip =
-      rewardedList.length > 0
+      !boss.isWorldBoss && rewardedList.length > 0
         ? rollBossEquipment(boss.equipPool || BOSS_TOP1_EQUIP_WEIGHTS)
         : null;
     const rewardSummaries = [];
     const offlineTasks = [];
     let top1EquipOutcome = null;
+    let killerDivineGranted = false;
+
+    const grantEquipToOnlinePlayer = (targetPlayer, equipObj) => {
+      const owned = parseOwnedEquips(targetPlayer.owned_equips);
+      if (owned.includes(equipObj.id)) {
+        const convertedLt = equipObj.bossOnly
+          ? Math.floor(equipObj.price * 0.1)
+          : Math.floor(equipObj.price * 0.5);
+        targetPlayer.owned_equips = [...new Set(owned)];
+        return {
+          convertedLt,
+          grant: {
+            equipId: equipObj.id,
+            equipName: equipObj.name,
+            rarity: equipObj.rarity,
+            rarityName: RARITIES[equipObj.rarity]?.name || equipObj.rarity,
+            isDivineLastHit: Boolean(equipObj.bossOnly),
+            duplicateConverted: true,
+            convertedLinhThach: convertedLt,
+          },
+        };
+      }
+      owned.push(equipObj.id);
+      targetPlayer.owned_equips = [...new Set(owned)];
+      return {
+        convertedLt: 0,
+        grant: {
+          equipId: equipObj.id,
+          equipName: equipObj.name,
+          rarity: equipObj.rarity,
+          rarityName: RARITIES[equipObj.rarity]?.name || equipObj.rarity,
+          isDivineLastHit: Boolean(equipObj.bossOnly),
+          duplicateConverted: false,
+          convertedLinhThach: 0,
+        },
+      };
+    };
 
     for (let idx = 0; idx < rewardedList.length; idx++) {
       const entry = rewardedList[idx];
@@ -1381,38 +1445,24 @@ function createMapEngine(io, options = {}) {
 
       const onlinePlayer = activePlayers ? activePlayers.get(entry.id) : entry.player;
       const isOnline = Boolean(onlinePlayer && (!activePlayers || activePlayers.has(entry.id)));
+      const equipForThisEntry = boss.isWorldBoss
+        ? entry.id === killerId
+          ? rolledDivineEquip
+          : null
+        : rank === 1
+          ? rolledTop1Equip
+          : null;
 
       if (isOnline && onlinePlayer) {
         let totalLtGain = baseRewardLT;
         let equipGrant = null;
 
-        if (rank === 1 && rolledTop1Equip) {
-          const owned = parseOwnedEquips(onlinePlayer.owned_equips);
-          if (owned.includes(rolledTop1Equip.id)) {
-            const convertedLt = Math.floor(rolledTop1Equip.price * 0.5);
-            totalLtGain += convertedLt;
-            onlinePlayer.owned_equips = [...new Set(owned)];
-            equipGrant = {
-              equipId: rolledTop1Equip.id,
-              equipName: rolledTop1Equip.name,
-              rarity: rolledTop1Equip.rarity,
-              rarityName: RARITIES[rolledTop1Equip.rarity]?.name || rolledTop1Equip.rarity,
-              duplicateConverted: true,
-              convertedLinhThach: convertedLt,
-            };
-          } else {
-            owned.push(rolledTop1Equip.id);
-            onlinePlayer.owned_equips = [...new Set(owned)];
-            equipGrant = {
-              equipId: rolledTop1Equip.id,
-              equipName: rolledTop1Equip.name,
-              rarity: rolledTop1Equip.rarity,
-              rarityName: RARITIES[rolledTop1Equip.rarity]?.name || rolledTop1Equip.rarity,
-              duplicateConverted: false,
-              convertedLinhThach: 0,
-            };
-          }
+        if (equipForThisEntry) {
+          const outcome = grantEquipToOnlinePlayer(onlinePlayer, equipForThisEntry);
+          totalLtGain += outcome.convertedLt;
+          equipGrant = outcome.grant;
           top1EquipOutcome = { playerId: entry.id, username: entry.username, ...equipGrant };
+          if (boss.isWorldBoss && entry.id === killerId) killerDivineGranted = true;
         }
 
         onlinePlayer.linh_thach += totalLtGain;
@@ -1442,6 +1492,7 @@ function createMapEngine(io, options = {}) {
           rewardLT: totalLtGain,
           baseRewardLT,
           equipReward: equipGrant,
+          isKiller: entry.id === killerId,
           online: true,
         };
         rewardSummaries.push(summaryRow);
@@ -1475,21 +1526,23 @@ function createMapEngine(io, options = {}) {
           sharePercent: Number((share * 100).toFixed(2)),
           rewardLT: baseRewardLT,
           baseRewardLT,
-          equipReward:
-            rank === 1 && rolledTop1Equip
-              ? {
-                  equipId: rolledTop1Equip.id,
-                  equipName: rolledTop1Equip.name,
-                  rarity: rolledTop1Equip.rarity,
-                  rarityName: RARITIES[rolledTop1Equip.rarity]?.name || rolledTop1Equip.rarity,
-                  duplicateConverted: false,
-                  convertedLinhThach: 0,
-                }
-              : null,
+          equipReward: equipForThisEntry
+            ? {
+                equipId: equipForThisEntry.id,
+                equipName: equipForThisEntry.name,
+                rarity: equipForThisEntry.rarity,
+                rarityName: RARITIES[equipForThisEntry.rarity]?.name || equipForThisEntry.rarity,
+                isDivineLastHit: Boolean(equipForThisEntry.bossOnly),
+                duplicateConverted: false,
+                convertedLinhThach: 0,
+              }
+            : null,
+          isKiller: entry.id === killerId,
           online: false,
         };
-        if (rank === 1 && summaryRow.equipReward) {
+        if (summaryRow.equipReward) {
           top1EquipOutcome = { playerId: entry.id, username: entry.username, ...summaryRow.equipReward };
+          if (boss.isWorldBoss && entry.id === killerId) killerDivineGranted = true;
         }
         rewardSummaries.push(summaryRow);
 
@@ -1505,11 +1558,13 @@ function createMapEngine(io, options = {}) {
                 inventory: inv,
               };
               let totalLtGain = baseRewardLT;
-              if (rank === 1 && rolledTop1Equip) {
-                if (offlinePlayer.owned_equips.includes(rolledTop1Equip.id)) {
-                  totalLtGain += Math.floor(rolledTop1Equip.price * 0.5);
+              if (equipForThisEntry) {
+                if (offlinePlayer.owned_equips.includes(equipForThisEntry.id)) {
+                  totalLtGain += equipForThisEntry.bossOnly
+                    ? Math.floor(equipForThisEntry.price * 0.1)
+                    : Math.floor(equipForThisEntry.price * 0.5);
                 } else {
-                  offlinePlayer.owned_equips.push(rolledTop1Equip.id);
+                  offlinePlayer.owned_equips.push(equipForThisEntry.id);
                 }
               }
               offlinePlayer.linh_thach += totalLtGain;
@@ -1522,6 +1577,38 @@ function createMapEngine(io, options = {}) {
               console.error(`[BOSS REWARD] Lỗi cộng thưởng offline SQLite cho #${entry.id}:`, err);
             })
           );
+        }
+      }
+    }
+
+    // Đảm bảo người tung đòn Kết Liễu Boss Thế Giới luôn nhận Thần Phẩm kể cả khi nằm ngoài Top 100 sát thương
+    if (boss.isWorldBoss && rolledDivineEquip && killerId && !killerDivineGranted) {
+      const killerOnline = (activePlayers && activePlayers.get(killerId)) || killer;
+      if (killerOnline) {
+        const outcome = grantEquipToOnlinePlayer(killerOnline, rolledDivineEquip);
+        const bonusLt = outcome.convertedLt + 1000;
+        killerOnline.linh_thach += bonusLt;
+        addInventoryItem(killerOnline, 'tien_nguyen_dan', 2);
+        killerOnline.last_online = now;
+        killerOnline.dirty = true;
+        if (dbStore) {
+          dbStore.savePlayer(killerOnline).then(() => { killerOnline.dirty = false; }).catch(() => {});
+        }
+        top1EquipOutcome = { playerId: killerId, username: killerName, ...outcome.grant };
+        if (killerOnline.socketId) {
+          io.to(killerOnline.socketId).emit('world_boss_reward', {
+            bossId: boss.id,
+            bossName: boss.name,
+            rank: rewardedList.length + 1,
+            damage: 0,
+            sharePercent: 0,
+            linh_thach_gain: bonusLt,
+            linh_thach: killerOnline.linh_thach,
+            owned_equips: parseOwnedEquips(killerOnline.owned_equips),
+            equipReward: outcome.grant,
+            items: [{ itemId: 'tien_nguyen_dan', name: ITEMS.tien_nguyen_dan.name, qty: 2 }],
+            inventory: { ...killerOnline.inventory },
+          });
         }
       }
     }
@@ -1581,8 +1668,33 @@ function createMapEngine(io, options = {}) {
       }
     }
 
-    // Gửi thông báo kênh Chat Thế Giới vinh danh Top 1 cùng tên trang bị vừa nhặt được
-    if (top1EquipOutcome) {
+    // Gửi thông báo toàn Server: Boss Thế Giới vinh danh đòn Kết Liễu nhận Thần Phẩm (World Chat đỏ rực + Banner toàn server)
+    if (boss.isWorldBoss && top1EquipOutcome) {
+      const divineMessage = `⚡ CHÚC MỪNG ${top1EquipOutcome.username} đã tung đòn KẾT LIỄU Boss Thế Giới, nhận được Thần Vật độc quyền: ${top1EquipOutcome.equipName}! ⚡`;
+      io.emit('world_chat', {
+        userId: 0,
+        username: 'Thiên Đạo Thông Báo',
+        canh_gioi: 81,
+        realmName: 'THẦN VẬT XUẤT THẾ',
+        sender: '[THẦN VẬT ĐỘC QUYỀN] Thiên Đạo Thông Báo',
+        message: divineMessage,
+        isSystem: true,
+        isDivineAnnouncement: true,
+        equipId: top1EquipOutcome.equipId,
+        timestamp: now,
+      });
+      io.emit('divine_boss_announcement', {
+        message: divineMessage,
+        bossName: boss.name,
+        killerId,
+        killerName: top1EquipOutcome.username,
+        equipId: top1EquipOutcome.equipId,
+        equipName: top1EquipOutcome.equipName,
+        rarity: top1EquipOutcome.rarity,
+        rarityName: top1EquipOutcome.rarityName,
+        timestamp: now,
+      });
+    } else if (top1EquipOutcome) {
       const top1Row = rewardSummaries[0];
       const equipNotice = top1EquipOutcome.duplicateConverted
         ? `[${top1EquipOutcome.rarityName}] ${top1EquipOutcome.equipName} (đã sở hữu, quy đổi +${top1EquipOutcome.convertedLinhThach.toLocaleString('en-US')} Linh Thạch)`
@@ -1591,8 +1703,8 @@ function createMapEngine(io, options = {}) {
         userId: 0,
         username: 'Thiên Đạo Thông Báo',
         canh_gioi: 81,
-        realmName: boss.isWorldBoss ? 'BOSS THẾ GIỚI' : `BOSS ${boss.zoneLabel.toUpperCase()}`,
-        sender: `[${boss.isWorldBoss ? 'BOSS THẾ GIỚI' : 'ĐẠI YÊU BOSS'}] Thiên Đạo Thông Báo`,
+        realmName: `BOSS ${boss.zoneLabel.toUpperCase()}`,
+        sender: '[ĐẠI YÊU BOSS] Thiên Đạo Thông Báo',
         message: `${boss.name} đã bị hạ gục! Quán quân ${top1EquipOutcome.username} nhận ${top1Row.rewardLT.toLocaleString('en-US')} Linh Thạch và chiến lợi phẩm ${equipNotice}!`,
         isSystem: true,
         timestamp: now,
@@ -1805,7 +1917,7 @@ function createMapEngine(io, options = {}) {
       if (singleTarget.type === 'monster') {
         const m = singleTarget.entity;
         const baseDmg = calcDamage(effectiveAtk, m.def, skill.atkMult);
-        const { damage: dmg, isCrit } = rollWeaponCrit(player, baseDmg);
+        const { damage: dmg, isCrit } = rollWeaponCrit(player, baseDmg, m);
         const actualDmg = Math.min(m.hp, dmg);
         m.hp = Math.max(0, m.hp - dmg);
         m.aoiDirty = true;
@@ -1853,7 +1965,7 @@ function createMapEngine(io, options = {}) {
         if (m.state === 'dead') return;
         if (Math.hypot(m.x - aimX, m.y - aimY) > skill.aoeRadius) return;
         const baseDmg = calcDamage(effectiveAtk, m.def, skill.atkMult);
-        const { damage: dmg, isCrit } = rollWeaponCrit(player, baseDmg);
+        const { damage: dmg, isCrit } = rollWeaponCrit(player, baseDmg, m);
         const actualDmg = Math.min(m.hp, dmg);
         m.hp = Math.max(0, m.hp - dmg);
         m.aoiDirty = true;
@@ -2002,7 +2114,13 @@ function createMapEngine(io, options = {}) {
       if (m.state === 'dead') return;
       if (Math.hypot(m.x - aimX, m.y - aimY) > POW_RADIUS) return;
 
-      const dmg = calcPowDamage(effectiveAtk, m.def);
+      let dmg = calcPowDamage(effectiveAtk, m.def);
+      if (m.isWorldBoss) {
+        const powBonus = getEquipmentBonuses(player.equipped_robe, player.equipped_sword, player.equipped_pet);
+        if (powBonus.bossDamageBonus > 0) {
+          dmg = Math.round(dmg * (1 + powBonus.bossDamageBonus));
+        }
+      }
       const actualDmg = Math.min(m.hp, dmg);
       m.hp = Math.max(0, m.hp - dmg);
       m.aoiDirty = true;
@@ -2442,7 +2560,75 @@ function createMapEngine(io, options = {}) {
     }
   }
 
-  // Tự động xóa vật phẩm quá 45s và tự động hút khi người chơi tiến lại gần < 60px
+  function consumeGroundItemForPlayer(mapInstance, g, idx, picker, now) {
+    mapInstance.groundItems.splice(idx, 1);
+    mapInstance.groundItemCells[g.cellIndex].delete(g);
+
+    let label = '';
+    let durationMs = 0;
+
+    if (g.type === 'heal_orb') {
+      const healAmt = Math.round(picker.max_hp * HEAL_ORB_RATIO);
+      picker.hp = Math.min(picker.max_hp, picker.hp + healAmt);
+      picker.aoiDirty = true;
+      picker.dirty = true;
+      label = '+35% Sinh Lực';
+    } else if (g.type === 'speed_scroll') {
+      picker.speedBuffUntil = now + SPEED_SCROLL_DURATION_MS;
+      durationMs = SPEED_SCROLL_DURATION_MS;
+      label = '+40% Tốc Chạy';
+    } else if (g.type === 'atk_pill') {
+      picker.atkBuffUntil = now + ATK_PILL_DURATION_MS;
+      durationMs = ATK_PILL_DURATION_MS;
+      label = '+30% Công Kích';
+    } else if (g.type === 'linh_thach') {
+      picker.linh_thach += g.value;
+      picker.dirty = true;
+      label = `+${g.value} Linh Thạch`;
+    }
+
+    picker.last_online = now;
+    emitToAOIAtCell(mapInstance, g.cellIndex, 'aoi_ground_items_leave', [g.id]);
+    emitToAOIAtCell(mapInstance, g.cellIndex, 'aoi_item_pickup', {
+      itemId: g.id,
+      type: g.type,
+      itemName: GROUND_ITEM_TYPES[g.type]?.name || g.type,
+      fromX: Math.round(g.x),
+      fromY: Math.round(g.y),
+      playerId: picker.id,
+      playerX: Math.round(picker.pos_x),
+      playerY: Math.round(picker.pos_y),
+      value: g.value,
+      label,
+      durationMs,
+      hp: picker.hp,
+      max_hp: picker.max_hp,
+      linh_thach: picker.linh_thach,
+    });
+    return { ok: true, itemId: g.id, type: g.type, label, linh_thach: picker.linh_thach };
+  }
+
+  function pickupGroundItem(player, itemId) {
+    const mapInstance = instances.get(player.map_id);
+    if (!mapInstance || !itemId) return { ok: false, error: 'Vật phẩm không tồn tại' };
+    const now = Date.now();
+    if (player.deadUntil && now < player.deadUntil) {
+      return { ok: false, error: 'Đang chờ hồi sinh' };
+    }
+    const idx = mapInstance.groundItems.findIndex((g) => g.id === itemId);
+    if (idx < 0) return { ok: false, error: 'Vật phẩm đã được nhặt hoặc biến mất' };
+
+    const g = mapInstance.groundItems[idx];
+    const bonus = getEquipmentBonuses(player.equipped_robe, player.equipped_sword, player.equipped_pet);
+    const maxPickupRadius = Math.max(GROUND_ITEM_PICKUP_RADIUS, bonus.autoPickupRadius || 0) + 25;
+    const dist = Math.hypot(player.pos_x - g.x, player.pos_y - g.y);
+    if (dist > maxPickupRadius) {
+      return { ok: false, error: 'Vật phẩm ở quá xa tầm nhặt' };
+    }
+    return consumeGroundItemForPlayer(mapInstance, g, idx, player, now);
+  }
+
+  // Tự động xóa vật phẩm quá 45s và tự động hút (60px thường, 220px khi đeo Thái Cổ Thần Long)
   function stepGroundItems(mapInstance, now) {
     const items = mapInstance.groundItems;
     if (items.length === 0) return;
@@ -2462,64 +2648,22 @@ function createMapEngine(io, options = {}) {
 
       if (mapInstance.players.size === 0) continue;
 
-      // 2. Kiểm tra người chơi trong vùng 3x3 đứng gần < 60px
+      // 2. Kiểm tra người chơi trong vùng 3x3 đứng trong tầm hút (60px thường, 220px khi đeo Thái Cổ Thần Long)
       let picker = null;
-      let bestDist = GROUND_ITEM_PICKUP_RADIUS;
+      let bestDist = Infinity;
       forEachPlayerInAOI(mapInstance, g.cellIndex, (p) => {
         if (p.deadUntil && now < p.deadUntil) return;
+        const pBonus = getEquipmentBonuses(p.equipped_robe, p.equipped_sword, p.equipped_pet);
+        const radius = Math.max(GROUND_ITEM_PICKUP_RADIUS, pBonus.autoPickupRadius || 0);
         const d = Math.hypot(p.pos_x - g.x, p.pos_y - g.y);
-        if (d < bestDist) {
+        if (d <= radius && d < bestDist) {
           bestDist = d;
           picker = p;
         }
       });
 
       if (!picker) continue;
-
-      items.splice(i, 1);
-      mapInstance.groundItemCells[g.cellIndex].delete(g);
-
-      let label = '';
-      let durationMs = 0;
-
-      if (g.type === 'heal_orb') {
-        const healAmt = Math.round(picker.max_hp * HEAL_ORB_RATIO);
-        picker.hp = Math.min(picker.max_hp, picker.hp + healAmt);
-        picker.aoiDirty = true;
-        picker.dirty = true;
-        label = '+35% Sinh Lực';
-      } else if (g.type === 'speed_scroll') {
-        picker.speedBuffUntil = now + SPEED_SCROLL_DURATION_MS;
-        durationMs = SPEED_SCROLL_DURATION_MS;
-        label = '+40% Tốc Chạy';
-      } else if (g.type === 'atk_pill') {
-        picker.atkBuffUntil = now + ATK_PILL_DURATION_MS;
-        durationMs = ATK_PILL_DURATION_MS;
-        label = '+30% Công Kích';
-      } else if (g.type === 'linh_thach') {
-        picker.linh_thach += g.value;
-        picker.dirty = true;
-        label = `+${g.value} Linh Thạch`;
-      }
-
-      picker.last_online = now;
-      emitToAOIAtCell(mapInstance, g.cellIndex, 'aoi_ground_items_leave', [g.id]);
-      emitToAOIAtCell(mapInstance, g.cellIndex, 'aoi_item_pickup', {
-        itemId: g.id,
-        type: g.type,
-        itemName: GROUND_ITEM_TYPES[g.type]?.name || g.type,
-        fromX: Math.round(g.x),
-        fromY: Math.round(g.y),
-        playerId: picker.id,
-        playerX: Math.round(picker.pos_x),
-        playerY: Math.round(picker.pos_y),
-        value: g.value,
-        label,
-        durationMs,
-        hp: picker.hp,
-        max_hp: picker.max_hp,
-        linh_thach: picker.linh_thach,
-      });
+      consumeGroundItemForPlayer(mapInstance, g, i, picker, now);
     }
   }
 
@@ -2724,6 +2868,7 @@ function createMapEngine(io, options = {}) {
     setMoveTarget,
     changeMap,
     startGatherHerb,
+    pickupGroundItem,
     castSkill,
     usePow,
     markDirty,
@@ -2777,6 +2922,7 @@ module.exports = {
   calcBossRewardLinhThach,
   rollBossEquipment,
   rollTop1BossEquipment,
+  rollDivineBossEquipment,
   getCellCoords,
   packPlayer,
   packMonster,

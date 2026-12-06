@@ -74,6 +74,7 @@ async function initDb() {
       pos_y INTEGER NOT NULL DEFAULT 4000,
       equipped_robe TEXT DEFAULT NULL,
       equipped_sword TEXT DEFAULT NULL,
+      equipped_pet TEXT DEFAULT NULL,
       owned_equips TEXT NOT NULL DEFAULT '[]',
       last_online INTEGER NOT NULL,
       created_at INTEGER NOT NULL
@@ -88,6 +89,9 @@ async function initDb() {
   }
   if (!colNames.has('equipped_sword')) {
     await run('ALTER TABLE users ADD COLUMN equipped_sword TEXT DEFAULT NULL');
+  }
+  if (!colNames.has('equipped_pet')) {
+    await run('ALTER TABLE users ADD COLUMN equipped_pet TEXT DEFAULT NULL');
   }
   if (!colNames.has('owned_equips')) {
     await run("ALTER TABLE users ADD COLUMN owned_equips TEXT NOT NULL DEFAULT '[]'");
@@ -155,7 +159,7 @@ const UPDATE_PLAYER_SQL = `
   SET canh_gioi = ?, tu_vi = ?, linh_thach = ?, cong_phap_lv = ?,
       hp = ?, max_hp = ?, atk = ?, def = ?,
       map_id = ?, pos_x = ?, pos_y = ?,
-      equipped_robe = ?, equipped_sword = ?, owned_equips = ?,
+      equipped_robe = ?, equipped_sword = ?, equipped_pet = ?, owned_equips = ?,
       last_online = ?
   WHERE id = ?
 `;
@@ -192,6 +196,7 @@ function playerUpdateParams(p) {
     safeInt(p.pos_y, 4000),
     p.equipped_robe || null,
     p.equipped_sword || null,
+    p.equipped_pet || null,
     serializeOwnedEquips(p.owned_equips),
     safeInt(p.last_online, Date.now()),
     p.id,

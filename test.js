@@ -18,7 +18,14 @@ const {
   getCongPhapUpgradeCost,
   getTuKhiDanGain,
 } = require('./config/realms');
-const { RARITIES, EQUIPMENTS, EQUIPMENT_LIST, getEquipmentBonuses } = require('./config/equipments');
+const {
+  RARITIES,
+  EQUIPMENTS,
+  EQUIPMENT_LIST,
+  SHOP_EQUIPMENT_LIST,
+  DIVINE_BOSS_EQUIP_IDS,
+  getEquipmentBonuses,
+} = require('./config/equipments');
 const {
   MAPS,
   MAP_ZONES,
@@ -46,6 +53,7 @@ const {
   calcMobLinhThachDrop,
   calcBossRewardLinhThach,
   rollTop1BossEquipment,
+  rollDivineBossEquipment,
 } = require('./mapEngine');
 
 const TEST_PORT = 3456;
@@ -155,7 +163,11 @@ async function runTests() {
   assert.strictEqual(CELL_SIZE, 800);
   assert.strictEqual(GRID_COLS, 10);
   assert.strictEqual(GRID_ROWS, 10);
-  assert.strictEqual(EQUIPMENT_LIST.length, 10, 'Phải có đủ 10 trang bị (5 robe + 5 sword)');
+  assert.strictEqual(EQUIPMENT_LIST.length, 13, 'Phải có đủ 13 trang bị (5 robe + 5 sword + 3 Thần Phẩm)');
+  assert.strictEqual(SHOP_EQUIPMENT_LIST.length, 10, 'Tiên Bảo Các phải có đúng 10 trang bị mua bán');
+  assert.strictEqual(rollDivineBossEquipment(() => 0.1).id, 'than_kiem_6');
+  assert.strictEqual(rollDivineBossEquipment(() => 0.5).id, 'dao_bao_6');
+  assert.strictEqual(rollDivineBossEquipment(() => 0.9).id, 'pet_than_long');
   assert.strictEqual(RARITIES.pham.price, 10000);
   assert.strictEqual(RARITIES.linh.price, 50000);
   assert.strictEqual(RARITIES.huyen.price, 200000);
@@ -244,10 +256,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.14.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.15.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.14.0');
+    assert.strictEqual(health.version, '1.15.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -324,9 +336,10 @@ async function runTests() {
     assert.ok(nearUpdatesForA.length >= 2);
     assert.strictEqual(farUpdatesForA.length, 0);
     const latestTuple = nearUpdatesForA[nearUpdatesForA.length - 1];
-    assert.strictEqual(latestTuple.length, 10, 'Gói tin rút gọn người chơi phải mở rộng thành 10 phần tử');
+    assert.strictEqual(latestTuple.length, 11, 'Gói tin rút gọn người chơi phải mở rộng thành 11 phần tử');
     assert.strictEqual(latestTuple[8], null, 'equipped_robe mặc định phải là null');
     assert.strictEqual(latestTuple[9], null, 'equipped_sword mặc định phải là null');
+    assert.strictEqual(latestTuple[10], null, 'equipped_pet mặc định phải là null');
     assert.ok(latestTuple[3] > MAP_CENTER && latestTuple[3] < MAP_CENTER + PLAYER_SPEED * 0.8);
 
     // 5. Kiểm tra CẤM PK ở Thanh Vân Môn
@@ -731,14 +744,15 @@ async function runTests() {
     assert.strictEqual(dragonStrikeEvt.radius, 350);
     assert.strictEqual(dragonStrikeEvt.hits.length, 1);
 
-    // ThienTon (ATK=2.5M) dứt điểm Boss Thế Giới -> kiểm tra boss_killed_rewards, Top 1 rớt trang bị, vinh danh Chat Thế Giới & thưởng offline SQLite
+    // ThienTon (ATK=2.5M) dứt điểm Boss Thế Giới -> kiểm tra Last-Hit rơi Thần Phẩm, Banner/Chat đỏ rực toàn server & người khác không nhận Thần Phẩm
     const rewardAPromise = new Promise((r) => socketA.once('world_boss_reward', r));
     const rewardBossPromise = new Promise((r) => socketBoss.once('world_boss_reward', r));
     const defeatedPromise = new Promise((r) => socketA.once('world_boss_defeated', r));
     const killedRewardsPromise = new Promise((r) => socketA.once('boss_killed_rewards', r));
+    const divineBannerPromise = new Promise((r) => socketA.once('divine_boss_announcement', r));
     const systemChatPromise = new Promise((resolve) => {
       function onChat(msg) {
-        if (msg.isSystem && String(msg.message || '').includes('ThienTon')) {
+        if (msg.isSystem && msg.isDivineAnnouncement && String(msg.message || '').includes('ThienTon')) {
           socketA.off('world_chat', onChat);
           resolve(msg);
         }
@@ -756,35 +770,41 @@ async function runTests() {
     }
     assert.strictEqual(bossKilled, true, 'ThienTon phải tiêu diệt được Siêu Boss Thế Giới');
 
-    const [rewardA, rewardBoss, defeatedEvt, killedRewardsEvt, sysChat] = await Promise.all([
+    const [rewardA, rewardBoss, defeatedEvt, killedRewardsEvt, divineBannerEvt, sysChat] = await Promise.all([
       rewardAPromise,
       rewardBossPromise,
       defeatedPromise,
       killedRewardsPromise,
+      divineBannerPromise,
       systemChatPromise,
     ]);
     assert.strictEqual(defeatedEvt.respawnInMs, WORLD_BOSS_RESPAWN_MS, 'Boss phải đặt hồi sinh sau 60 giây');
     assert.strictEqual(rewardBoss.linh_thach_gain, 50000, 'Top 1 (chưa trùng đồ) phải nhận đúng 50,000 Linh Thạch');
     assert.strictEqual(rewardA.linh_thach_gain, calcBossRewardLinhThach(2), 'Top 2 phải nhận đúng công thức giảm dần');
-    assert.ok(rewardBoss.equipReward && EQUIPMENTS[rewardBoss.equipReward.equipId], 'Top 1 phải rớt 1 trang bị độc quyền');
+    assert.strictEqual(rewardA.equipReward, null, 'Người tham gia KHÔNG tung đòn kết liễu tuyệt đối không được nhận Thần Phẩm');
+    assert.ok(
+      rewardBoss.equipReward && DIVINE_BOSS_EQUIP_IDS.includes(rewardBoss.equipReward.equipId),
+      `Người kết liễu Boss Thế Giới phải chắc chắn nhận 1 trong 3 Thần Phẩm (thực tế: ${rewardBoss.equipReward?.equipId})`
+    );
+    assert.strictEqual(rewardBoss.equipReward.rarity, 'than');
     assert.ok(
       rewardBoss.owned_equips.includes(rewardBoss.equipReward.equipId),
-      'Trang bị trúng thưởng phải được thêm vào owned_equips của Top 1'
+      'Thần Phẩm trúng thưởng phải được thêm vào owned_equips của người kết liễu'
     );
-    // Xác minh Top 1 mặc được NGAY món trang bị vừa rớt từ Boss (vào thẳng kho đồ & lưu SQLite)
+    const expectedDivineMsg = `⚡ CHÚC MỪNG ThienTon đã tung đòn KẾT LIỄU Boss Thế Giới, nhận được Thần Vật độc quyền: ${rewardBoss.equipReward.equipName}! ⚡`;
+    assert.strictEqual(sysChat.message, expectedDivineMsg);
+    assert.strictEqual(divineBannerEvt.message, expectedDivineMsg);
+
+    // Xác minh người kết liễu mặc được NGAY món Thần Phẩm vừa rớt từ Boss
     const wearBossDrop = await new Promise((r) =>
       socketBoss.emit('wear_equip', { equipId: rewardBoss.equipReward.equipId }, r)
     );
     assert.strictEqual(
       wearBossDrop.ok,
       true,
-      `Phải mặc được ngay trang bị rớt từ Boss (${rewardBoss.equipReward.equipId}): ${wearBossDrop.error}`
+      `Phải mặc được ngay Thần Phẩm rớt từ Boss (${rewardBoss.equipReward.equipId}): ${wearBossDrop.error}`
     );
     assert.strictEqual(killedRewardsEvt.rewards.length, 3, 'boss_killed_rewards phải ghi nhận đủ cả 3 người tham chiến');
-    assert.ok(
-      sysChat.message.includes(rewardBoss.equipReward.equipName),
-      'Chat Thế Giới phải vinh danh Top 1 kèm tên trang bị vừa nhặt được'
-    );
     assert.ok((rewardA.inventory.tien_nguyen_dan || 0) >= 1, 'Người tham chiến phải nhận Tiên Nguyên Đan');
     assert.ok((rewardBoss.inventory.truc_co_dan || 0) >= 1, 'Người tham chiến phải nhận Trúc Cơ Đan');
 
@@ -967,22 +987,85 @@ async function runTests() {
     assert.strictEqual(wearSwordRes.player.crit_damage, EQUIPMENTS.sword_4.crit_damage);
 
     const aoiEquipTuple = await aoiEquipSyncPromise;
-    assert.strictEqual(aoiEquipTuple.length, 10);
+    assert.strictEqual(aoiEquipTuple.length, 11);
     assert.strictEqual(aoiEquipTuple[8], 'robe_3');
     assert.strictEqual(aoiEquipTuple[9], 'sword_4');
+    assert.strictEqual(aoiEquipTuple[10], null);
 
-    // Kiểm tra lưu bền vững 3 cột trang bị xuống SQLite
+    // Chặn mua Thần Phẩm độc quyền trong Tiên Bảo Các (403)
+    const buyDivineBlocked = await fetch(`${BASE_URL}/api/shop/buy`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regShop.token}`,
+      },
+      body: JSON.stringify({ equipId: 'than_kiem_6' }),
+    });
+    assert.strictEqual(buyDivineBlocked.status, 403, 'Không được phép mua Thần Phẩm độc quyền Boss Thế Giới');
+
+    // Kiểm tra lưu bền vững 4 cột trang bị (gồm equipped_pet) xuống SQLite
     const savedShopRow = await queryDbRow(
-      'SELECT equipped_robe, equipped_sword, owned_equips, linh_thach FROM users WHERE id = ?',
+      'SELECT equipped_robe, equipped_sword, equipped_pet, owned_equips, linh_thach FROM users WHERE id = ?',
       [regShop.player.id]
     );
     assert.strictEqual(savedShopRow.equipped_robe, 'robe_3');
     assert.strictEqual(savedShopRow.equipped_sword, 'sword_4');
+    assert.strictEqual(savedShopRow.equipped_pet, null);
     assert.deepStrictEqual(JSON.parse(savedShopRow.owned_equips), ['robe_3', 'sword_4']);
     assert.strictEqual(savedShopRow.linh_thach, 300000);
 
     socketShop.disconnect();
     await sleep(250);
+
+    // 10c-2. Kiểm tra đầy đủ chỉ số & nội tại của cả 3 Thần Phẩm (than_kiem_6, dao_bao_6, pet_than_long)
+    const regDivine = await registerUser('ThanLongDe');
+    await runDb(
+      'UPDATE users SET canh_gioi = 10, cong_phap_lv = 1, owned_equips = ? WHERE id = ?',
+      [JSON.stringify(['than_kiem_6', 'dao_bao_6', 'pet_than_long']), regDivine.player.id]
+    );
+    const { socket: socketDiv } = await connectSocket(regDivine.token);
+    sockets.push(socketDiv);
+    await sleep(260);
+    const wRobe6 = await new Promise((r) => socketDiv.emit('wear_equip', { equipId: 'dao_bao_6' }, r));
+    assert.strictEqual(wRobe6.ok, true);
+    await sleep(260);
+    const wSword6 = await new Promise((r) => socketDiv.emit('wear_equip', { equipId: 'than_kiem_6' }, r));
+    assert.strictEqual(wSword6.ok, true);
+    await sleep(260);
+    const wPet6 = await new Promise((r) => socketDiv.emit('wear_equip', { equipId: 'pet_than_long' }, r));
+    assert.strictEqual(wPet6.ok, true);
+
+    const divBase = getRealmTotalStats(10);
+    assert.strictEqual(wPet6.player.max_hp, divBase.max_hp + 110000, 'Hồng Mông Bất Diệt Bào phải cộng +110,000 HP');
+    assert.strictEqual(
+      wPet6.player.atk,
+      Math.round((divBase.atk + 28000) * 1.15),
+      'Thái Sơ Trảm Thần Kiếm (+28,000 ATK) + Thái Cổ Thần Long (+15% tổng ATK) phải khớp chính xác'
+    );
+    assert.strictEqual(
+      wPet6.player.def,
+      Math.round((divBase.def + 6500) * 1.15),
+      'Hồng Mông Bất Diệt Bào (+6,500 DEF) + Thái Cổ Thần Long (+15% tổng DEF) phải khớp chính xác'
+    );
+    assert.strictEqual(wPet6.player.crit_rate, 0.35, 'Thái Sơ Trảm Thần Kiếm phải cộng +35% Chí Mạng');
+    assert.strictEqual(wPet6.player.boss_damage_bonus, 0.15, 'Nội tại +15% sát thương lên Boss Thế Giới');
+    assert.strictEqual(wPet6.player.hp_regen_pct, 0.02, 'Nội tại hồi +2% HP tối đa/s');
+    assert.strictEqual(wPet6.player.pet_pickup_radius, 220, 'Thái Cổ Thần Long phải mở bán kính tự nhặt 220px');
+    assert.strictEqual(
+      wPet6.player.tu_vi_per_sec,
+      Math.round(getTuViPerSec(1) * 1.2),
+      'Thái Cổ Thần Long phải cộng +20% Tu Vi/s'
+    );
+    assert.strictEqual(wPet6.player.equipped_pet, 'pet_than_long');
+    const savedDivRow = await queryDbRow(
+      'SELECT equipped_robe, equipped_sword, equipped_pet FROM users WHERE id = ?',
+      [regDivine.player.id]
+    );
+    assert.strictEqual(savedDivRow.equipped_robe, 'dao_bao_6');
+    assert.strictEqual(savedDivRow.equipped_sword, 'than_kiem_6');
+    assert.strictEqual(savedDivRow.equipped_pet, 'pet_than_long');
+    socketDiv.disconnect();
+    await sleep(200);
 
     // 10d. Kiểm tra chuẩn hóa Công Pháp Max 100, giới hạn Tu Vi dữ liệu cũ & Đột Phá Vô Hạn Hóa Thần +1, +2
     const regInf = await registerUser('HoaThanCap81');

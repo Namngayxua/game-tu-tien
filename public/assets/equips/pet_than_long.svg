@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <radialGradient id="pl_aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.78"/>
+      <stop offset="48%" stop-color="#38bdf8" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pl_orb" cx="38%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#fef08a"/>
+      <stop offset="75%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </radialGradient>
+    <linearGradient id="pl_body" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="38%" stop-color="#34d399"/>
+      <stop offset="70%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="pl_belly" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <filter id="pl_glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Hào quang vàng-xanh vòng tròn bảo vệ -->
+  <circle cx="128" cy="128" r="108" fill="url(#pl_aura)"/>
+  <circle cx="128" cy="128" r="88" stroke="#fde047" stroke-width="2" stroke-dasharray="10 8" opacity="0.55"/>
+
+  <!-- Thân rồng thần uốn lượn quanh bảo châu -->
+  <path d="M126 68 C176 46 218 82 204 134 C192 178 144 214 96 206 C56 198 42 162 60 132 C76 106 106 116 96 146 C88 168 112 184 138 176" stroke="url(#pl_body)" stroke-width="26" stroke-linecap="round" fill="none" filter="url(#pl_glow)"/>
+  <!-- Bụng rồng vàng kim nổi bật -->
+  <path d="M130 74 C174 56 210 88 198 134 C186 172 142 204 98 198 C64 192 52 164 66 138" stroke="url(#pl_belly)" stroke-width="10" stroke-linecap="round" fill="none" opacity="0.9"/>
+
+  <!-- Vây lưng xanh ngọc sắc nét chạy dọc thân -->
+  <path d="M168 58 L182 44 L182 64 M200 84 L218 76 L208 98 M212 124 L230 124 L212 140 M194 166 L210 176 L186 180 M148 206 L154 224 L134 210 M84 206 L74 222 L72 198" fill="#38bdf8" stroke="#fef08a" stroke-width="1.6" stroke-linejoin="round"/>
+
+  <!-- Đuôi rồng tỏa tia sáng -->
+  <path d="M138 176 L156 168 L148 184 L164 188 L140 190 Z" fill="#38bdf8" stroke="#fef08a" stroke-width="1.6"/>
+
+  <!-- Đầu Rồng Thần uy nghi ở phía trên -->
+  <g transform="translate(86, 36)">
+    <!-- Sừng rồng hoàng kim -->
+    <path d="M16 14 C8 -2 2 -4 0 8 C6 10 10 18 12 22" fill="#facc15" stroke="#fef08a" stroke-width="2"/>
+    <path d="M46 14 C56 -2 62 -4 64 8 C58 10 54 18 52 22" fill="#facc15" stroke="#fef08a" stroke-width="2"/>
+    <!-- Bờm xanh-vàng rực rỡ -->
+    <path d="M8 24 C-6 34 -4 52 12 52 L54 52 C70 52 72 34 58 24 Z" fill="#0ea5e9" stroke="#bae6fd" stroke-width="2"/>
+    <!-- Khuôn mặt rồng vàng kim -->
+    <path d="M16 18 L48 18 L56 44 L44 62 L20 62 L8 44 Z" fill="url(#pl_belly)" stroke="#fffbeb" stroke-width="2.2" stroke-linejoin="round"/>
+    <!-- Mắt rồng phát sáng -->
+    <polygon points="18,34 28,38 20,42" fill="#0f172a"/>
+    <circle cx="23" cy="38" r="2.2" fill="#38bdf8"/>
+    <polygon points="46,34 36,38 44,42" fill="#0f172a"/>
+    <circle cx="41" cy="38" r="2.2" fill="#38bdf8"/>
+    <!-- Râu rồng uốn lượn -->
+    <path d="M16 54 C-4 58 -12 74 -2 82" stroke="#fef08a" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M48 54 C68 58 76 74 66 82" stroke="#fef08a" stroke-width="2.6" stroke-linecap="round"/>
+  </g>
+
+  <!-- Bảo châu hoàng kim phát sáng giữa vòng rồng -->
+  <circle cx="128" cy="134" r="24" fill="url(#pl_orb)" filter="url(#pl_glow)" stroke="#fffbeb" stroke-width="2.4"/>
+  <circle cx="120" cy="126" r="6" fill="#ffffff" opacity="0.88"/>
+
+  <!-- Hạt linh khí vàng-xanh -->
+  <circle cx="52" cy="74" r="3.2" fill="#fef08a"/>
+  <circle cx="206" cy="64" r="3" fill="#7dd3fc"/>
+  <circle cx="46" cy="186" r="2.8" fill="#34d399"/>
+  <circle cx="206" cy="196" r="3.4" fill="#fde047"/>
+</svg>

@@ -1,12 +1,13 @@
 'use strict';
 
-// Hệ thống 5 phẩm chất trang bị: Phàm -> Linh -> Huyền -> Địa -> Thiên
+// Hệ thống 6 phẩm chất trang bị: Phàm -> Linh -> Huyền -> Địa -> Thiên -> Thần (Độc quyền Boss Thế Giới)
 const RARITIES = Object.freeze({
   pham: Object.freeze({ id: 'pham', name: 'Phàm Phẩm', color: '#94a3b8', price: 10000, minLevel: 1, minRealmName: 'Luyện Khí' }),
   linh: Object.freeze({ id: 'linh', name: 'Linh Phẩm', color: '#38bdf8', price: 50000, minLevel: 10, minRealmName: 'Trúc Cơ' }),
   huyen: Object.freeze({ id: 'huyen', name: 'Huyền Phẩm', color: '#c084fc', price: 200000, minLevel: 20, minRealmName: 'Kim Đan' }),
   dia: Object.freeze({ id: 'dia', name: 'Địa Phẩm', color: '#facc15', price: 1000000, minLevel: 30, minRealmName: 'Nguyên Anh' }),
   thien: Object.freeze({ id: 'thien', name: 'Thiên Phẩm', color: '#ef4444', price: 10000000, minLevel: 40, minRealmName: 'Hóa Thần' }),
+  than: Object.freeze({ id: 'than', name: 'Thần Phẩm', color: '#ff453a', price: 50000000, minLevel: 1, minRealmName: 'Boss Thế Giới' }),
 });
 
 // 5 Trang Phục (robe_1..robe_5) tăng mạnh max_hp & def; 5 Vũ Khí (sword_1..sword_5) tăng mạnh atk & chí mạng
@@ -181,9 +182,73 @@ const EQUIPMENTS = Object.freeze({
     icon: '/assets/equips/sword_5.png',
     desc: 'Thiên phẩm thần kiếm bùng cháy chân hỏa phượng hoàng, sát thương chí mạng hủy diệt.',
   }),
+
+  // 3 Thần Vật "Thần Phẩm" độc quyền rơi khi tung đòn kết liễu (Last-Hit) Boss Thế Giới
+  than_kiem_6: Object.freeze({
+    id: 'than_kiem_6',
+    slot: 'sword',
+    name: 'Thái Sơ Trảm Thần Kiếm',
+    rarity: 'than',
+    bossOnly: true,
+    price: 50000000,
+    minLevel: 1,
+    minRealmName: 'Boss Thế Giới',
+    max_hp: 0,
+    def: 0,
+    atk: 28000,
+    crit: 35,
+    crit_rate: 0.35,
+    crit_damage: 1.5,
+    bossDamageBonus: 0.15,
+    icon: '/assets/equips/than_kiem_6.svg',
+    desc: 'Thần kiếm đỏ-vàng lôi điện hoành tráng. Nội tại: +15% sát thương lên Boss Thế Giới.',
+  }),
+  dao_bao_6: Object.freeze({
+    id: 'dao_bao_6',
+    slot: 'robe',
+    name: 'Hồng Mông Bất Diệt Bào',
+    rarity: 'than',
+    bossOnly: true,
+    price: 50000000,
+    minLevel: 1,
+    minRealmName: 'Boss Thế Giới',
+    max_hp: 110000,
+    def: 6500,
+    atk: 0,
+    crit: 0,
+    crit_rate: 0,
+    crit_damage: 0,
+    hpRegenPct: 0.02,
+    icon: '/assets/equips/dao_bao_6.svg',
+    desc: 'Thần giáp hoàng kim lộng lẫy có dải lụa bay. Nội tại: Hồi +2% HP tối đa mỗi giây.',
+  }),
+  pet_than_long: Object.freeze({
+    id: 'pet_than_long',
+    slot: 'pet',
+    name: 'Thái Cổ Thần Long',
+    rarity: 'than',
+    bossOnly: true,
+    price: 50000000,
+    minLevel: 1,
+    minRealmName: 'Boss Thế Giới',
+    max_hp: 0,
+    def: 0,
+    atk: 0,
+    crit: 0,
+    crit_rate: 0,
+    crit_damage: 0,
+    atkPct: 0.15,
+    defPct: 0.15,
+    tuViPct: 0.2,
+    autoPickupRadius: 220,
+    icon: '/assets/equips/pet_than_long.svg',
+    desc: 'Linh Thú Thần Phẩm tự động nhặt đồ & Linh Thạch trong 220px. Nội tại: +15% ATK, +15% DEF, +20% Tu Vi/s.',
+  }),
 });
 
 const EQUIPMENT_LIST = Object.freeze(Object.values(EQUIPMENTS));
+const SHOP_EQUIPMENT_LIST = Object.freeze(EQUIPMENT_LIST.filter((e) => !e.bossOnly));
+const DIVINE_BOSS_EQUIP_IDS = Object.freeze(['than_kiem_6', 'dao_bao_6', 'pet_than_long']);
 
 function getEquipment(equipId) {
   if (typeof equipId !== 'string') return null;
@@ -205,17 +270,24 @@ function parseOwnedEquips(raw) {
   return [];
 }
 
-function getEquipmentBonuses(equippedRobeId, equippedSwordId) {
+function getEquipmentBonuses(equippedRobeId, equippedSwordId, equippedPetId = null) {
   const robe = getEquipment(equippedRobeId);
   const sword = getEquipment(equippedSwordId);
-  const critRate = Number(((robe?.crit_rate || 0) + (sword?.crit_rate || 0)).toFixed(3));
+  const pet = getEquipment(equippedPetId);
+  const critRate = Number(((robe?.crit_rate || 0) + (sword?.crit_rate || 0) + (pet?.crit_rate || 0)).toFixed(3));
   return {
-    max_hp: (robe?.max_hp || 0) + (sword?.max_hp || 0),
-    def: (robe?.def || 0) + (sword?.def || 0),
-    atk: (robe?.atk || 0) + (sword?.atk || 0),
+    max_hp: (robe?.max_hp || 0) + (sword?.max_hp || 0) + (pet?.max_hp || 0),
+    def: (robe?.def || 0) + (sword?.def || 0) + (pet?.def || 0),
+    atk: (robe?.atk || 0) + (sword?.atk || 0) + (pet?.atk || 0),
     crit: Math.round(critRate * 100),
     crit_rate: critRate,
-    crit_damage: Number(((robe?.crit_damage || 0) + (sword?.crit_damage || 0)).toFixed(3)),
+    crit_damage: Number(((robe?.crit_damage || 0) + (sword?.crit_damage || 0) + (pet?.crit_damage || 0)).toFixed(3)),
+    bossDamageBonus: (sword?.bossDamageBonus || 0) + (robe?.bossDamageBonus || 0) + (pet?.bossDamageBonus || 0),
+    hpRegenPct: (robe?.hpRegenPct || 0) + (sword?.hpRegenPct || 0) + (pet?.hpRegenPct || 0),
+    atkPct: (pet?.atkPct || 0) + (robe?.atkPct || 0) + (sword?.atkPct || 0),
+    defPct: (pet?.defPct || 0) + (robe?.defPct || 0) + (sword?.defPct || 0),
+    tuViPct: (pet?.tuViPct || 0) + (robe?.tuViPct || 0) + (sword?.tuViPct || 0),
+    autoPickupRadius: Math.max(0, pet?.autoPickupRadius || 0),
   };
 }
 
@@ -223,6 +295,8 @@ module.exports = {
   RARITIES,
   EQUIPMENTS,
   EQUIPMENT_LIST,
+  SHOP_EQUIPMENT_LIST,
+  DIVINE_BOSS_EQUIP_IDS,
   getEquipment,
   parseOwnedEquips,
   getEquipmentBonuses,
