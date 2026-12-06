@@ -147,6 +147,15 @@ async function buyEquipmentForPlayer(player, equipId) {
     return { ok: false, status: 409, error: `Bạn đã sở hữu ${equip.name} rồi` };
   }
 
+  const minLv = Number(equip.minLevel) || 1;
+  if ((Number(player.canh_gioi) || 1) < minLv) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Chưa đủ cảnh giới! Cần đạt Cấp ${minLv} để sử dụng trang bị này.`,
+    };
+  }
+
   if (player.linh_thach < equip.price) {
     return {
       ok: false,
@@ -189,6 +198,13 @@ async function wearEquipmentForPlayer(player, equipId, slotOverride = null) {
     }
     if (!owned.includes(equip.id)) {
       return { ok: false, error: `Bạn chưa sở hữu ${equip.name}` };
+    }
+    const minLv = Number(equip.minLevel) || 1;
+    if ((Number(player.canh_gioi) || 1) < minLv) {
+      return {
+        ok: false,
+        error: `Chưa đủ cảnh giới! Cần đạt Cấp ${minLv} để sử dụng trang bị này.`,
+      };
     }
     if (equip.slot === 'robe') player.equipped_robe = equip.id;
     else if (equip.slot === 'sword') player.equipped_sword = equip.id;

@@ -156,11 +156,31 @@ async function runTests() {
   assert.strictEqual(GRID_COLS, 10);
   assert.strictEqual(GRID_ROWS, 10);
   assert.strictEqual(EQUIPMENT_LIST.length, 10, 'Phải có đủ 10 trang bị (5 robe + 5 sword)');
-  assert.strictEqual(RARITIES.pham.price, 200);
-  assert.strictEqual(RARITIES.linh.price, 1500);
-  assert.strictEqual(RARITIES.huyen.price, 8000);
-  assert.strictEqual(RARITIES.dia.price, 35000);
-  assert.strictEqual(RARITIES.thien.price, 120000);
+  assert.strictEqual(RARITIES.pham.price, 10000);
+  assert.strictEqual(RARITIES.linh.price, 50000);
+  assert.strictEqual(RARITIES.huyen.price, 200000);
+  assert.strictEqual(RARITIES.dia.price, 1000000);
+  assert.strictEqual(RARITIES.thien.price, 10000000);
+  assert.deepStrictEqual(
+    ['robe_1', 'robe_2', 'robe_3', 'robe_4', 'robe_5'].map((id) => EQUIPMENTS[id].minLevel),
+    [1, 10, 20, 30, 40]
+  );
+  assert.deepStrictEqual(
+    ['sword_1', 'sword_2', 'sword_3', 'sword_4', 'sword_5'].map((id) => [
+      EQUIPMENTS[id].atk,
+      EQUIPMENTS[id].crit,
+      EQUIPMENTS[id].crit_rate,
+      EQUIPMENTS[id].price,
+      EQUIPMENTS[id].minLevel,
+    ]),
+    [
+      [45, 3, 0.03, 10000, 1],
+      [180, 6, 0.06, 50000, 10],
+      [750, 10, 0.1, 200000, 20],
+      [2800, 15, 0.15, 1000000, 30],
+      [9500, 22, 0.22, 10000000, 40],
+    ]
+  );
 
   // Kiểm tra công thức Hồi HP/s theo Tu Vi, công thức chia thưởng Top 1-100 & bảng xác suất rớt trang bị Top 1
   assert.strictEqual(
@@ -224,10 +244,10 @@ async function runTests() {
 
   const sockets = [];
   try {
-    // 2. Kiểm tra /health: version 1.12.1, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
+    // 2. Kiểm tra /health: version 1.13.0, đúng 165 Yêu Thú (80x2 + 4 Area Boss Hóa Thần+ + 1 World Boss) & 100 Linh Thảo (50x2)
     const health = await waitForHealth();
     assert.strictEqual(health.status, 'ok');
-    assert.strictEqual(health.version, '1.12.1');
+    assert.strictEqual(health.version, '1.13.0');
     // Kiểm tra phục vụ tĩnh giao diện web ./public trên cùng 1 cổng (Render.com)
     const webHomeRes = await fetch(`${BASE_URL}/`);
     assert.strictEqual(webHomeRes.status, 200, 'Backend phải phục vụ trực tiếp ./public/index.html trên cùng 1 cổng');
@@ -758,9 +778,44 @@ async function runTests() {
     assert.strictEqual(shopList.equipments.length, 10, 'API /api/shop/equipments phải trả đủ 10 món');
 
     const regShop = await registerUser('KiemKhach');
+    // Kiểm tra chặn mua & chặn mặc khi chưa đủ cảnh giới (Cấp 10 vs robe_3 Cấp 20 & sword_4 Cấp 30)
     await runDb(
-      'UPDATE users SET linh_thach = 50000, canh_gioi = 10, pos_x = 4050, pos_y = 4050 WHERE username = ?',
-      ['KiemKhach']
+      'UPDATE users SET linh_thach = 1500000, canh_gioi = 10, owned_equips = ?, pos_x = 4050, pos_y = 4050 WHERE username = ?',
+      [JSON.stringify(['sword_4']), 'KiemKhach']
+    );
+    const { socket: socketShopLow } = await connectSocket(regShop.token);
+    sockets.push(socketShopLow);
+
+    const lowLevelBuy = await fetch(`${BASE_URL}/api/shop/buy`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regShop.token}`,
+      },
+      body: JSON.stringify({ equipId: 'robe_3' }),
+    });
+    assert.strictEqual(lowLevelBuy.status, 403, 'Chưa đủ cảnh giới phải bị chặn mua (403)');
+    const lowLevelBuyJson = await lowLevelBuy.json();
+    assert.strictEqual(
+      lowLevelBuyJson.error,
+      'Chưa đủ cảnh giới! Cần đạt Cấp 20 để sử dụng trang bị này.'
+    );
+
+    const lowLevelWear = await new Promise((r) =>
+      socketShopLow.emit('wear_equip', { equipId: 'sword_4' }, r)
+    );
+    assert.strictEqual(lowLevelWear.ok, false, 'Chưa đủ cảnh giới phải bị chặn mặc trang bị');
+    assert.strictEqual(
+      lowLevelWear.error,
+      'Chưa đủ cảnh giới! Cần đạt Cấp 30 để sử dụng trang bị này.'
+    );
+    socketShopLow.disconnect();
+    await sleep(250);
+
+    // Nâng KiemKhach lên Cấp 30 (Nguyên Anh) với 1,500,000 LT để kiểm tra mua/mặc chuẩn
+    await runDb(
+      'UPDATE users SET linh_thach = 1500000, canh_gioi = 30, owned_equips = ?, pos_x = 4050, pos_y = 4050 WHERE username = ?',
+      ['[]', 'KiemKhach']
     );
     const { socket: socketShop, initData: shopInit } = await connectSocket(regShop.token);
     sockets.push(socketShop);
@@ -768,8 +823,8 @@ async function runTests() {
     assert.strictEqual(shopInit.player.equipped_sword, null);
     assert.deepStrictEqual(shopInit.player.owned_equips, []);
 
-    // Từ chối mua khi không đủ Linh Thạch (robe_5 giá 120,000 > 50,000)
-    const poorBuy = await fetch(`${BASE_URL}/api/shop/buy`, {
+    // Chưa đủ Cấp 40 phải chặn mua robe_5 (ưu tiên kiểm tra cảnh giới trước Linh Thạch)
+    const lockTier5Buy = await fetch(`${BASE_URL}/api/shop/buy`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -777,9 +832,14 @@ async function runTests() {
       },
       body: JSON.stringify({ equipId: 'robe_5' }),
     });
-    assert.strictEqual(poorBuy.status, 400, 'Không đủ Linh Thạch phải từ chối mua trang bị');
+    assert.strictEqual(lockTier5Buy.status, 403, 'Chưa đủ Cấp 40 phải bị chặn mua bậc 5');
+    const lockTier5Json = await lockTier5Buy.json();
+    assert.strictEqual(
+      lockTier5Json.error,
+      'Chưa đủ cảnh giới! Cần đạt Cấp 40 để sử dụng trang bị này.'
+    );
 
-    // Mua robe_3 (8,000 LT) qua HTTP POST /api/shop/buy
+    // Mua robe_3 (200,000 LT, Cấp 20) qua HTTP POST /api/shop/buy
     const httpBuyRes = await fetch(`${BASE_URL}/api/shop/buy`, {
       method: 'POST',
       headers: {
@@ -791,16 +851,27 @@ async function runTests() {
     assert.strictEqual(httpBuyRes.status, 200);
     const httpBuyJson = await httpBuyRes.json();
     assert.strictEqual(httpBuyJson.ok, true);
-    assert.strictEqual(httpBuyJson.player.linh_thach, 42000);
+    assert.strictEqual(httpBuyJson.player.linh_thach, 1300000);
     assert.ok(httpBuyJson.player.owned_equips.includes('robe_3'));
 
-    // Mua sword_4 (35,000 LT) qua Socket buy_equip
+    // Mua sword_4 (1,000,000 LT, Cấp 30) qua Socket buy_equip
     const sockBuyRes = await new Promise((r) =>
       socketShop.emit('buy_equip', { equipId: 'sword_4' }, r)
     );
     assert.strictEqual(sockBuyRes.ok, true, `Socket buy_equip thất bại: ${sockBuyRes.error}`);
-    assert.strictEqual(sockBuyRes.player.linh_thach, 7000);
+    assert.strictEqual(sockBuyRes.player.linh_thach, 300000);
     assert.ok(sockBuyRes.player.owned_equips.includes('sword_4'));
+
+    // Từ chối mua khi đủ cảnh giới nhưng không đủ Linh Thạch (robe_4 giá 1,000,000 > 300,000)
+    const poorBuy = await fetch(`${BASE_URL}/api/shop/buy`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regShop.token}`,
+      },
+      body: JSON.stringify({ equipId: 'robe_4' }),
+    });
+    assert.strictEqual(poorBuy.status, 400, 'Không đủ Linh Thạch phải từ chối mua trang bị');
 
     // Từ chối mặc món chưa sở hữu
     const invalidWear = await new Promise((r) =>
@@ -837,8 +908,10 @@ async function runTests() {
     );
     assert.strictEqual(wearSwordRes.ok, true, `Mặc sword_4 thất bại: ${wearSwordRes.error}`);
 
-    const expectedBase = getRealmTotalStats(10);
+    const expectedBase = getRealmTotalStats(30);
     const expectedBonus = getEquipmentBonuses('robe_3', 'sword_4');
+    assert.strictEqual(expectedBonus.atk, 2800);
+    assert.strictEqual(expectedBonus.crit_rate, 0.15);
     assert.strictEqual(
       wearSwordRes.player.max_hp,
       expectedBase.max_hp + expectedBonus.max_hp,
@@ -870,7 +943,7 @@ async function runTests() {
     assert.strictEqual(savedShopRow.equipped_robe, 'robe_3');
     assert.strictEqual(savedShopRow.equipped_sword, 'sword_4');
     assert.deepStrictEqual(JSON.parse(savedShopRow.owned_equips), ['robe_3', 'sword_4']);
-    assert.strictEqual(savedShopRow.linh_thach, 7000);
+    assert.strictEqual(savedShopRow.linh_thach, 300000);
 
     socketShop.disconnect();
     await sleep(250);
